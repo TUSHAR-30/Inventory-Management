@@ -1,0 +1,26 @@
+# Python
+backend/venv/
+__pycache__/
+*.pyc
+
+# Shop data - NOT code: live inventory (changes on every sale), orders with
+# customer names/phone numbers, shop details, password, backups, scan photos.
+# Back these up separately; the app recreates the folders when it starts.
+backend/data/
+
+# Product photos (large, change with every edit); also shop data
+backend/public/PRODUCTS/
+
+# Secrets
+backend/.env
+backend/data/auth.json
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
