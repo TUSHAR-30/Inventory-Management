@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api'
 import type { Match, RecognizeResult } from '../api'
 import { AddToOrderButton } from '../components/AddToOrderButton'
+import { MultiScan } from '../components/MultiScan'
 import { CameraIcon, PhotoInput } from '../components/PhotoInput'
 import { ProductPicker } from '../components/ProductPicker'
 import { Button, Card, ErrorBox, Spinner, StockBadge, Thumb } from '../components/ui'
@@ -33,6 +34,7 @@ type State =
     }
 
 const QUICK_SELL_KEY = 'toystock-quick-sell'
+const SCAN_MODE_KEY = 'toystock-scan-mode'
 
 /** Result of quick-sell auto-adding the identified product to the order. */
 type AutoAdd = { productId: string; added: boolean; message: string } | null
@@ -57,6 +59,11 @@ export default function ScanPage() {
   const cartRef = useRef(cart)
   useEffect(() => { cartRef.current = cart }, [cart])
   const [quickSell, setQuickSell] = useState(() => localStorage.getItem(QUICK_SELL_KEY) === '1')
+  const [many, setMany] = useState(() => localStorage.getItem(SCAN_MODE_KEY) === 'many')
+  const setMode = (next: boolean) => {
+    setMany(next)
+    try { localStorage.setItem(SCAN_MODE_KEY, next ? 'many' : 'one') } catch { /* private mode */ }
+  }
   const [autoAdd, setAutoAdd] = useState<AutoAdd>(null)
 
   const toggleQuickSell = () => {
@@ -184,9 +191,31 @@ export default function ScanPage() {
     </div>
   )
 
+  const modeSwitch = (
+    <div className="mx-auto mb-6 flex w-full max-w-xs rounded-xl bg-stone-200/70 p-1 dark:bg-stone-900" role="tablist" aria-label="Scan mode">
+      {([['One item', false], ['Many items', true]] as const).map(([label, value]) => (
+        <button key={label} type="button" role="tab" aria-selected={many === value} onClick={() => setMode(value)}
+          className={`flex-1 rounded-lg py-1.5 text-sm font-semibold transition ${many === value
+            ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-800 dark:text-stone-100' : 'text-stone-500'}`}>
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+
+  if (many) {
+    return (
+      <div className="pt-2">
+        {modeSwitch}
+        <MultiScan />
+      </div>
+    )
+  }
+
   if (state.phase === 'idle') {
     return (
       <div className="flex min-h-[70vh] flex-col items-center justify-center text-center">
+        {modeSwitch}
         <div className="mb-6 flex size-24 items-center justify-center rounded-3xl bg-brand-100 text-brand-700 dark:bg-brand-800/30 dark:text-brand-500">
           <CameraIcon className="size-12" />
         </div>

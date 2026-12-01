@@ -28,7 +28,7 @@ export default function CatalogItemPage() {
     <div className="space-y-4">
       <button type="button" onClick={() => (history.length > 1 ? navigate(-1) : navigate('/catalog'))}
         className="text-sm font-semibold text-brand-700 dark:text-brand-500">
-        ← All products
+        {history.length > 1 ? '← Back' : '← All products'}
       </button>
 
       <div className="md:grid md:grid-cols-2 md:gap-6">

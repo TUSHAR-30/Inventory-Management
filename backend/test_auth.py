@@ -47,7 +47,7 @@ import main  # noqa: E402
 PUBLIC = {  # the complete list of what customers may call
     ("GET", "/auth/status"), ("POST", "/auth/setup"), ("POST", "/auth/login"), ("POST", "/auth/logout"),
     ("GET", "/public/shop"), ("GET", "/public/categories"), ("GET", "/public/products"),
-    ("GET", "/public/products/page"), ("GET", "/public/products/{product_id}"), ("POST", "/public/search-by-photo"),
+    ("GET", "/public/products/page"), ("GET", "/public/products/{product_id}"), ("POST", "/public/search-by-boxes"),
     ("GET", "/{path:path}"), ("GET", "/"),
 }
 
@@ -90,19 +90,58 @@ check([p["id"] for p in visitor.get("/public/products", params={"q": "red"}).jso
 check(set(visitor.get("/public/shop").json()) == {"name", "address", "phone"}, "public shop: contact details only")
 check(visitor.get("/public/products/nope").status_code == 404, "unknown product -> 404")
 
-# --- 3. photo search: results are customer-safe, and limited per visitor
-main.identify = lambda image_bytes: ("matched", {"product_id": "car"}, [{"product_id": "car"}], None, 1)
+# --- 3. customer "find by photo": they mark boxes; results are customer-safe,
+#        nothing is kept, and it's limited per visitor (each box counts)
+import json  # noqa: E402
+import multi_scan  # noqa: E402
+
+calls = []
+
+
+def fake_match(ai, image_bytes, boxes, keep_scans=True, max_boxes=12):
+    calls.append({"boxes": len(boxes), "keep_scans": keep_scans})
+    car = {"product_id": "car", "name": "Car", "quantity": 7, "price": 399, "similarity": 0.9}
+    doll = {"product_id": "doll", "name": "Doll", "quantity": 1, "price": 250, "similarity": 0.8}
+    statuses = ["matched", "ambiguous", "unknown"]
+    return {"items": [{"box": b, "status": statuses[i % 3], "best_match": car if i % 3 == 0 else None,
+                       "matches": [car, doll], "scan_id": None, "looks_like_product": i != 3}
+                      for i, b in enumerate(boxes)]}
+
+
+multi_scan.match_boxes = fake_match
 main.read_uploads = lambda files: [(b"x", ".jpg")]
-photo = {"file": ("toy.jpg", b"fake", "image/jpeg")}
-r = visitor.post("/public/search-by-photo", files=photo)
-check(r.status_code == 200 and r.json()["matches"][0]["availability"] == "in_stock"
-      and "quantity" not in r.json()["matches"][0], "photo search returns customer-safe matches")
-for _ in range(main.PUBLIC_SEARCHES_PER_HOUR - 1):
-    visitor.post("/public/search-by-photo", files=photo)
-check(visitor.post("/public/search-by-photo", files=photo).status_code == 429, "photo search limited per visitor")
+photo = {"file": ("toys.jpg", b"fake", "image/jpeg")}
+box = {"x": 0.1, "y": 0.1, "width": 0.3, "height": 0.3}
+
+
+def find(client, n):
+    return client.post("/public/search-by-boxes", data={"boxes": json.dumps([box] * n)}, files=photo)
+
+
+r = find(visitor, 3)
+items = r.json()["items"]
+check(r.status_code == 200 and [i["status"] for i in items] == ["matched", "ambiguous", "unknown"],
+      "one result per marked toy")
+check(items[0]["matches"][0]["availability"] == "in_stock" and all("quantity" not in m for i in items for m in i["matches"]),
+      "results are customer-safe: labels, never stock counts")
+check(len(items[1]["matches"]) == 2 and items[2]["matches"] == [], "'not sure' shows the options; 'not found' shows none")
+check(calls[-1] == {"boxes": 3, "keep_scans": False}, "customer photos and cut-outs are NOT saved")
+r = find(visitor, 4)  # box 4 is an empty wall: it 'matched' a car, but isn't a toy
+check(r.json()["items"][3] == {"box": box, "status": "unknown", "matches": []},
+      "an empty patch marked by a customer -> 'not found', no random suggestions")
+check(find(visitor, main.PUBLIC_MAX_BOXES + 1).status_code == 400, f"at most {main.PUBLIC_MAX_BOXES} toys per photo")
+check(find(visitor, 0).status_code == 400, "no boxes -> refused")
+check(visitor.post("/public/search-by-boxes", data={"boxes": "nonsense"}, files=photo).status_code == 400,
+      "malformed boxes refused")
+while sum(c["boxes"] for c in calls) + 5 <= main.PUBLIC_TOYS_PER_HOUR:  # use up the hour's allowance
+    find(visitor, 5)
+left = main.PUBLIC_TOYS_PER_HOUR - sum(c["boxes"] for c in calls)
+r = find(visitor, left + 1)
+check(r.status_code == 429 and (f"{left} more" in r.json()["detail"] or left == 0), f"hourly limit counts toys ({left} left)")
 other = TestClient(main.app, headers={"cf-connecting-ip": "203.0.113.9"})
-check(other.post("/public/search-by-photo", files=photo).status_code == 200,
-      "limit is per visitor (another visitor still allowed)")
+check(find(other, 2).status_code == 200, "limit is per visitor (another visitor still allowed)")
+check(visitor.post("/public/search-by-photo", files=photo).status_code in (404, 405),
+      "the old single-photo search is gone")
 
 # --- 4. first-time password setup
 check(visitor.get("/auth/status").json() == {"owner": False, "setup_needed": True}, "status before setup")

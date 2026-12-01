@@ -1,3 +1,4 @@
+import json
 import threading
 import time
 from pathlib import Path
@@ -12,6 +13,7 @@ from pydantic import BaseModel, Field
 import auth
 import browse
 import inventory
+import multi_scan
 import orders
 import reports
 import scans
@@ -411,6 +413,52 @@ def recognize(file: UploadFile = File(...)):
     }
 
 
+class BoxOut(BaseModel):
+    x: float       # left, as a fraction of the photo's width
+    y: float       # top, as a fraction of its height
+    width: float
+    height: float
+
+
+class MultiItemOut(BaseModel):
+    box: BoxOut
+    background: bool  # probably on a shelf behind: not ticked by default
+    status: Literal["matched", "ambiguous", "unknown"]
+    best_match: Optional[Match] = None
+    matches: List[Match]
+    scan_id: str      # confirm it like a single scan to teach the AI
+
+
+class MultiScanOut(BaseModel):
+    width: int
+    height: int
+    items: List[MultiItemOut]
+    dropped: int      # empty table / shelf patches ignored
+    seconds: dict
+
+
+@app.post("/recognize/multi", response_model=MultiScanOut)
+def recognize_many(file: UploadFile = File(...)):
+    """Several products in one photo (e.g. on the counter): find each one,
+    recognise it, and return boxes + matches for the owner to review.
+    Takes ~20-35 s on CPU; one at a time."""
+    (image_bytes, _), = read_uploads([file])
+    return multi_scan.scan_many(ai, image_bytes)
+
+
+@app.post("/recognize/boxes", response_model=MultiScanOut)
+def recognize_marked(file: UploadFile = File(...),
+                     boxes: str = Form(..., description='JSON list of {"x","y","width","height"} (fractions of the photo)')):
+    """The owner marked each item by hand: no finder, just match every box
+    (~2 s per box on CPU). Same result format as /recognize/multi."""
+    try:
+        marked = [BoxOut.model_validate(b).model_dump() for b in json.loads(boxes)]
+    except (ValueError, TypeError) as error:
+        raise inventory.BadRequest(f"Boxes must be a JSON list of x, y, width, height: {error}")
+    (image_bytes, _), = read_uploads([file])
+    return multi_scan.match_boxes(ai, image_bytes, marked)
+
+
 @app.post("/scans/{scan_id}/confirm", response_model=ImageOut, status_code=201)
 def confirm_scan(scan_id: str, body: ConfirmScan):
     """Owner confirms which product a scan showed; the scan photo becomes an
@@ -787,8 +835,9 @@ def openapi_schema():
 # Only what a shop window shows: no exact stock, no orders, no editing.
 
 PUBLIC_LOW_STOCK = 2  # matches the app's "Low" badge
-PUBLIC_SEARCHES_PER_HOUR = 10
-_public_searches = {}  # visitor -> recent photo-search times
+PUBLIC_TOYS_PER_HOUR = 20   # toys (marked boxes) a visitor may check per hour
+PUBLIC_MAX_BOXES = 5        # boxes per customer photo
+_public_searches = {}  # visitor -> times of recent checked toys (one per box)
 _public_ai = threading.Semaphore(1)  # one customer photo search at a time
 
 
@@ -812,9 +861,14 @@ class PublicShop(BaseModel):
     phone: str
 
 
-class PublicSearchOut(BaseModel):
+class PublicMarkedItem(BaseModel):
+    box: BoxOut
     status: Literal["matched", "ambiguous", "unknown"]
-    matches: List[PublicProduct]
+    matches: List[PublicProduct]  # the product, or up to 3 options when unsure
+
+
+class PublicMarkedOut(BaseModel):
+    items: List[PublicMarkedItem]
 
 
 def availability(quantity):
@@ -893,28 +947,45 @@ def public_product(product_id: str):
     return {**public_view(product), "images": [i["url"] for i in product["images"] if i["url"] and i["public"]]}
 
 
-@app.post("/public/search-by-photo", response_model=PublicSearchOut)
+@app.post("/public/search-by-boxes", response_model=PublicMarkedOut)
 @auth.public
-def public_search_by_photo(request: Request, file: UploadFile = File(...)):
-    """Customer "Do you have this toy?". The photo is not kept. Limited per visitor
-    and one at a time, because each search keeps the shop PC busy for a few seconds."""
+def public_search_by_boxes(request: Request, file: UploadFile = File(...),
+                           boxes: str = Form(..., description='JSON list of {"x","y","width","height"}')):
+    """Customer "Do you have these products?": they draw a box around each one.
+    Nothing is kept. Limited per visitor (each box counts) and one search at a
+    time, because each box keeps the shop PC busy for ~2 s."""
+    try:
+        marked = [BoxOut.model_validate(b).model_dump() for b in json.loads(boxes)]
+    except (ValueError, TypeError):
+        raise inventory.BadRequest("Please draw a box around each product and try again.")
+    if not marked:
+        raise inventory.BadRequest("Draw a box around at least one product.")
+    if len(marked) > PUBLIC_MAX_BOXES:
+        raise inventory.BadRequest(f"Please mark at most {PUBLIC_MAX_BOXES} products in one photo.")
     visitor = auth.client_id(request)
     now = time.time()
     recent = [t for t in _public_searches.get(visitor, []) if now - t < 3600]
-    if len(recent) >= PUBLIC_SEARCHES_PER_HOUR:
-        raise HTTPException(429, "You've searched a lot just now. Please try again in a while.")
+    if len(recent) + len(marked) > PUBLIC_TOYS_PER_HOUR:
+        left = max(0, PUBLIC_TOYS_PER_HOUR - len(recent))
+        raise HTTPException(429, "You've checked a lot of products just now. Please try again in a while."
+                            if not left else f"You can check {left} more product{'s' if left > 1 else ''} right now.")
     (image_bytes, _), = read_uploads([file])
     if not _public_ai.acquire(timeout=30):
         raise HTTPException(503, "The shop's computer is busy. Please try again in a minute.")
     try:
-        _public_searches[visitor] = recent + [now]
-        status, best_match, matches, _, _ = identify(image_bytes)
+        _public_searches[visitor] = recent + [now] * len(marked)
+        result = multi_scan.match_boxes(ai, image_bytes, marked, keep_scans=False, max_boxes=PUBLIC_MAX_BOXES)
     finally:
         _public_ai.release()
-    shown = [] if status == "unknown" else [best_match] if status == "matched" else matches
     by_id = {p["id"]: p for p in inventory.list_products()}
-    return {"status": status,
-            "matches": [public_view(by_id[m["product_id"]]) for m in shown if m["product_id"] in by_id]}
+    items = []
+    for item in result["items"]:
+        status = item["status"] if item.get("looks_like_product", True) else "unknown"  # empty wall/table marked
+        shown = ([item["best_match"]] if status == "matched"
+                 else item["matches"][:3] if status == "ambiguous" else [])
+        items.append({"box": item["box"], "status": status,
+                      "matches": [public_view(by_id[m["product_id"]]) for m in shown if m["product_id"] in by_id]})
+    return {"items": items}
 
 
 # In production `npm run build` writes the web app to ../frontend/dist and

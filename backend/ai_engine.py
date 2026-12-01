@@ -1,4 +1,5 @@
 import io
+import os
 
 import numpy as np
 import open_clip
@@ -28,6 +29,9 @@ class ToyAIEngine:
 
     def __init__(self):
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        # PyTorch uses only the physical cores by default; on this PC all 4
+        # logical cores are faster (scan view ~9% faster, multi-item finder ~2x).
+        torch.set_num_threads(os.cpu_count() or torch.get_num_threads())
 
         print(f"Loading CLIP {MODEL_NAME} ({MODEL_PRETRAINED})...")
         self.clip_model, _, self.preprocess = (

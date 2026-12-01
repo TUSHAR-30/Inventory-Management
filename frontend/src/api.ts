@@ -84,6 +84,23 @@ export interface RecognizeResult {
   views_used: number // 1 = fast path was confident, 2 = refined
 }
 
+export interface MultiScanItem {
+  box: { x: number; y: number; width: number; height: number } // fractions of the photo
+  background: boolean // probably on a shelf behind: not ticked by default
+  status: ScanStatus
+  best_match: Match | null
+  matches: Match[]
+  scan_id: string // confirm like a single scan to teach the AI
+}
+
+export interface MultiScanResult {
+  width: number
+  height: number
+  items: MultiScanItem[]
+  dropped: number // empty table / shelf patches ignored
+  seconds: { find: number; recognise: number }
+}
+
 export interface Health {
   status: 'healthy' | 'needs-reindex'
   ai_engine: string
@@ -220,6 +237,21 @@ export const api = {
 
   deleteImage: (id: string, imageId: string) =>
     request<unknown>(`/products/${id}/images/${imageId}`, { method: 'DELETE' }),
+
+  /** Several products in one photo (~20-35 s): boxes + matches to review. */
+  recognizeMulti: (photo: Blob) => {
+    const form = new FormData()
+    form.append('file', photo, 'counter.jpg')
+    return request<MultiScanResult>('/recognize/multi', { method: 'POST', body: form })
+  },
+
+  /** Items marked by hand: just match each box (~2 s per box). */
+  recognizeBoxes: (photo: Blob, boxes: { x: number; y: number; width: number; height: number }[]) => {
+    const form = new FormData()
+    form.append('file', photo, 'counter.jpg')
+    form.append('boxes', JSON.stringify(boxes))
+    return request<MultiScanResult>('/recognize/boxes', { method: 'POST', body: form })
+  },
 
   recognize: (photo: Blob) => {
     const form = new FormData()
@@ -431,9 +463,13 @@ export interface PublicShop {
   phone: string
 }
 
-export interface PhotoSearchResult {
-  status: ScanStatus
-  matches: PublicProduct[]
+/** Customer "do you have these toys?": one result per box they drew. */
+export interface PublicMarkedResult {
+  items: {
+    box: { x: number; y: number; width: number; height: number }
+    status: ScanStatus
+    matches: PublicProduct[] // the product, or up to 3 options when unsure
+  }[]
 }
 
 export const publicApi = {
@@ -443,10 +479,11 @@ export const publicApi = {
   productsPage: (query: PageQuery & { available?: boolean }) =>
     request<ProductPage<PublicProduct>>(`/public/products/page${queryString(query)}`),
   product: (id: string) => request<PublicProductDetail>(`/public/products/${encodeURIComponent(id)}`),
-  searchByPhoto: (photo: Blob) => {
+  searchByBoxes: (photo: Blob, boxes: { x: number; y: number; width: number; height: number }[]) => {
     const form = new FormData()
     form.append('file', photo, 'photo.jpg')
-    return request<PhotoSearchResult>('/public/search-by-photo', { method: 'POST', body: form })
+    form.append('boxes', JSON.stringify(boxes))
+    return request<PublicMarkedResult>('/public/search-by-boxes', { method: 'POST', body: form })
   },
 }
 
