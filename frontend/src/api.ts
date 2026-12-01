@@ -461,6 +461,25 @@ export interface PublicShop {
   name: string
   address: string
   phone: string
+  gallery_count: number // shop photos (no Gallery tab when 0)
+}
+
+/** A photo of the shop (not a product photo; the AI doesn't use these). */
+export interface GalleryPhoto {
+  id: string
+  url: string // up to 2000 px, for full screen
+  thumb_url: string // up to 720 px, for the photo wall
+  caption: string
+  width: number
+  height: number
+}
+
+export const galleryApi = {
+  list: () => request<GalleryPhoto[]>('/gallery'),
+  add: (photos: Blob[]) => request<GalleryPhoto[]>('/gallery', { method: 'POST', body: filesForm(photos) }),
+  caption: (id: string, caption: string) => request<GalleryPhoto[]>(`/gallery/${id}`, json('PATCH', { caption })),
+  reorder: (ids: string[]) => request<GalleryPhoto[]>('/gallery/order', json('PUT', { ids })),
+  remove: (id: string) => request<GalleryPhoto[]>(`/gallery/${id}`, { method: 'DELETE' }),
 }
 
 /** Customer "do you have these toys?": one result per box they drew. */
@@ -474,6 +493,7 @@ export interface PublicMarkedResult {
 
 export const publicApi = {
   shop: () => request<PublicShop>('/public/shop'),
+  gallery: () => request<GalleryPhoto[]>('/public/gallery'),
   products: () => request<PublicProduct[]>('/public/products'),
   /** Catalogue: one page, filtered and sorted on the server. */
   productsPage: (query: PageQuery & { available?: boolean }) =>

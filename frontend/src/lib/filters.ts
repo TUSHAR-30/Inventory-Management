@@ -4,8 +4,8 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
-export const PILL_ACTIVE = 'bg-brand-50 text-brand-800 ring-brand-600 dark:bg-brand-800/30 dark:text-brand-500'
-export const PILL_IDLE = 'bg-white text-stone-700 ring-stone-300 dark:bg-stone-900 dark:text-stone-300 dark:ring-stone-700'
+export const PILL_ACTIVE = 'bg-brand-50 text-brand-800 ring-brand-600 shadow-sm dark:bg-brand-800/30 dark:text-brand-500'
+export const PILL_IDLE = 'bg-white text-stone-700 ring-stone-900/10 dark:bg-stone-900 dark:text-stone-300 dark:ring-stone-700'
 
 export const NO_CATEGORY = '__none__' // "Uncategorised" option (same value as the server)
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api'
 import type { ProductDetail, ImageSource } from '../api'
 import { AddToOrderButton } from '../components/AddToOrderButton'
@@ -141,7 +141,11 @@ export default function ProductPage() {
 
   return (
     <div className="space-y-4">
-      <Link to="/inventory" className="text-sm font-semibold text-brand-700 dark:text-brand-500">← Inventory</Link>
+      {/* Back to wherever they came from (inventory with its filters and page, a scan, an order...). */}
+      <button type="button" onClick={() => (history.length > 1 ? navigate(-1) : navigate('/inventory'))}
+        className="text-sm font-semibold text-brand-700 dark:text-brand-500">
+        {history.length > 1 ? '← Back' : '← Inventory'}
+      </button>
 
       <div className="flex items-center gap-4">
         <Thumb url={product.thumbnail_url} alt={product.name} className="size-20 shrink-0 rounded-2xl ring-1 ring-stone-200 dark:ring-stone-800" />

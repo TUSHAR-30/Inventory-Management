@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../api'
 import type { Health, ReindexJob } from '../api'
 import { OwnerAccountCard } from '../components/OwnerAccountCard'
@@ -46,6 +47,21 @@ export default function SettingsPage() {
       {error && <ErrorBox>{error}</ErrorBox>}
 
       <ShopDetailsForm />
+
+      <Link to="/settings/gallery" className="block">
+        <Card className="flex items-center gap-3 transition hover:ring-brand-600">
+          <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700 dark:bg-brand-800/30 dark:text-brand-500">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-5">
+              <rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="10" r="1.5" /><path d="m21 15-5-5-8 9" />
+            </svg>
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold">Shop gallery</span>
+            <span className="block text-sm text-stone-500">Photos of your shop for customers</span>
+          </span>
+          <span aria-hidden className="text-stone-400">→</span>
+        </Card>
+      </Link>
 
       <OwnerAccountCard />
 

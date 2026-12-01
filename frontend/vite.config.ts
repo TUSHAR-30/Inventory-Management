@@ -20,7 +20,7 @@ function ignoreDroppedConnections(): Plugin {
 // During development the API runs separately (uvicorn on :8000). Vite forwards
 // API paths to it, so the app always calls same-origin URLs and needs no CORS.
 const API = 'http://127.0.0.1:8000'
-const apiPaths = ['/products', '/recognize', '/scans', '/admin', '/health', '/media', '/orders', '/shop', '/categories', '/auth', '/public', '/stats', '/customers', '/docs', '/openapi.json']
+const apiPaths = ['/products', '/recognize', '/scans', '/admin', '/health', '/media', '/orders', '/shop', '/categories', '/auth', '/public', '/stats', '/customers', '/gallery', '/docs', '/openapi.json']
 
 export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss(), ignoreDroppedConnections()],

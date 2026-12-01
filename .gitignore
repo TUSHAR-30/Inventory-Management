@@ -10,6 +10,7 @@ backend/data/
 
 # Product photos (large, change with every edit); also shop data
 backend/public/PRODUCTS/
+backend/public/GALLERY/
 
 # Secrets
 backend/.env

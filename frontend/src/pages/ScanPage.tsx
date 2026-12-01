@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { api } from '../api'
-import type { Match, RecognizeResult } from '../api'
+import { api, orderApi } from '../api'
+import type { Match, OrderSummary, RecognizeResult } from '../api'
 import { AddToOrderButton } from '../components/AddToOrderButton'
 import { MultiScan } from '../components/MultiScan'
-import { CameraIcon, PhotoInput } from '../components/PhotoInput'
+import { PhotoInput } from '../components/PhotoInput'
 import { ProductPicker } from '../components/ProductPicker'
 import { Button, Card, ErrorBox, Spinner, StockBadge, Thumb } from '../components/ui'
 import { useCart } from '../lib/cart'
+import { dayRange } from '../lib/dates'
 import { formatPrice, shrinkImage } from '../lib/image'
 
 interface Identified {
@@ -166,8 +167,9 @@ export default function ScanPage() {
   const reset = () => { setState({ phase: 'idle' }); setAutoAdd(null) }
 
   const quickSellToggle = (
-    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-white p-3 text-left ring-1 ring-stone-200 dark:bg-stone-900 dark:ring-stone-800">
-      <span>
+    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-3xl bg-white p-3.5 text-left shadow-warm ring-1 ring-stone-900/5 dark:bg-stone-900 dark:ring-stone-800">
+      <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-gold-300/40 text-lg">⚡</span>
+      <span className="min-w-0 flex-1">
         <span className="block text-sm font-semibold">Quick sell</span>
         <span className="block text-xs text-stone-500">Recognised items go straight into the order</span>
       </span>
@@ -192,11 +194,11 @@ export default function ScanPage() {
   )
 
   const modeSwitch = (
-    <div className="mx-auto mb-6 flex w-full max-w-xs rounded-xl bg-stone-200/70 p-1 dark:bg-stone-900" role="tablist" aria-label="Scan mode">
+    <div className="mx-auto mb-5 grid w-full max-w-sm grid-cols-2 gap-1 rounded-full bg-white p-1 shadow-warm ring-1 ring-stone-900/5 dark:bg-stone-900 dark:ring-stone-800" role="tablist" aria-label="Scan mode">
       {([['One item', false], ['Many items', true]] as const).map(([label, value]) => (
         <button key={label} type="button" role="tab" aria-selected={many === value} onClick={() => setMode(value)}
-          className={`flex-1 rounded-lg py-1.5 text-sm font-semibold transition ${many === value
-            ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-800 dark:text-stone-100' : 'text-stone-500'}`}>
+          className={`h-9 rounded-full text-sm font-semibold transition ${many === value
+            ? 'bg-brand-700 text-white shadow-sm' : 'text-stone-600 hover:bg-cream-100 dark:text-stone-400 dark:hover:bg-stone-800'}`}>
           {label}
         </button>
       ))}
@@ -214,16 +216,11 @@ export default function ScanPage() {
 
   if (state.phase === 'idle') {
     return (
-      <div className="flex min-h-[70vh] flex-col items-center justify-center text-center">
+      <div className="space-y-5">
+        <TodayCard />
         {modeSwitch}
-        <div className="mb-6 flex size-24 items-center justify-center rounded-3xl bg-brand-100 text-brand-700 dark:bg-brand-800/30 dark:text-brand-500">
-          <CameraIcon className="size-12" />
-        </div>
-        <h1 className="mb-2 text-2xl font-bold">Scan a product</h1>
-        <p className="mb-8 max-w-xs text-stone-500">
-          Take a clear photo of one product. Fill the frame and avoid busy backgrounds.
-        </p>
-        <div className="w-full max-w-xs space-y-4">
+        <Viewfinder />
+        <div className="mx-auto w-full max-w-sm space-y-3">
           <PhotoInput onFiles={scan} big />
           {quickSellToggle}
         </div>
@@ -234,7 +231,12 @@ export default function ScanPage() {
   return (
     <div className="space-y-4">
       <div className="flex items-start gap-3">
-        <img src={state.preview} alt="Your scan" className="size-24 shrink-0 rounded-xl bg-white object-cover ring-1 ring-stone-200 dark:ring-stone-800" />
+        <div className="relative size-24 shrink-0 overflow-hidden rounded-2xl bg-white shadow-warm ring-1 ring-stone-900/5 dark:ring-stone-800">
+          <img src={state.preview} alt="Your scan" className="size-full object-cover" />
+          {state.phase === 'loading' && (
+            <span aria-hidden className="absolute inset-x-0 h-0.5 animate-scan bg-brand-100 shadow-[0_0_10px_2px_rgb(45_212_191/0.8)]" />
+          )}
+        </div>
         <div className="flex-1 pt-1">
           {state.phase === 'loading' && (
             <p className="flex items-center gap-2 font-medium text-brand-700 dark:text-brand-500">
@@ -277,10 +279,10 @@ export default function ScanPage() {
       {state.phase === 'identified' && (
         <Card className="space-y-4">
           <div className="flex gap-4">
-            <Thumb url={state.product.photoUrl} alt={state.product.name} className="size-28 shrink-0 rounded-xl" />
+            <Thumb url={state.product.photoUrl} alt={state.product.name} className="size-28 shrink-0 rounded-2xl ring-1 ring-stone-900/5 dark:ring-stone-800" />
             <div className="min-w-0 flex-1 space-y-1">
-              <h2 className="truncate text-xl font-bold">{state.product.name}</h2>
-              <p className="text-lg font-semibold">{formatPrice(state.product.price)}</p>
+              <h2 className="line-clamp-2 font-display text-xl leading-6 font-bold">{state.product.name}</h2>
+              <p className="font-display text-2xl font-bold text-brand-800 dark:text-brand-500">{formatPrice(state.product.price)}</p>
               <StockBadge quantity={state.product.quantity} />
               {state.product.similarity !== null && (
                 <p className="text-xs text-stone-500">{Math.round(state.product.similarity * 100)}% similar</p>
@@ -366,6 +368,61 @@ export default function ScanPage() {
           onClose={() => setPicker(false)}
         />
       )}
+    </div>
+  )
+}
+
+/** Today at a glance: sales, orders, money still to collect. */
+function TodayCard() {
+  const [today, setToday] = useState<OrderSummary | null>(null)
+  useEffect(() => {
+    orderApi.summary(dayRange(0)).then(setToday).catch(() => {})
+  }, [])
+  return (
+    <Link to="/sales" className="relative block animate-rise overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-brand-700 via-brand-800 to-brand-900 p-5 text-white shadow-warm-lg transition active:scale-[0.99]">
+      <div aria-hidden className="pointer-events-none absolute -top-16 -right-12 size-44 rounded-full bg-gold-400/25 blur-2xl" />
+      <div aria-hidden className="pointer-events-none absolute -bottom-20 -left-10 size-40 rounded-full bg-coral-400/15 blur-2xl" />
+      <div className="relative flex items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold tracking-[0.16em] text-gold-300 uppercase">Today’s sales</p>
+          <p className="mt-1 font-display text-4xl leading-none font-bold tabular-nums">
+            {today ? formatPrice(today.revenue) : <span className="inline-block h-9 w-28 animate-pulse rounded-xl bg-white/15 align-middle" />}
+          </p>
+        </div>
+        <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold ring-1 ring-white/20">Orders →</span>
+      </div>
+      <div className="relative mt-4 flex flex-wrap gap-2 text-sm">
+        <span className="rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/15">
+          <b className="tabular-nums">{today?.orders ?? '–'}</b> order{today?.orders === 1 ? '' : 's'}
+        </span>
+        <span className="rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/15">
+          <b className="tabular-nums">{today?.items_sold ?? '–'}</b> item{today?.items_sold === 1 ? '' : 's'} sold
+        </span>
+        {!!today?.unpaid_orders && (
+          <span className="rounded-full bg-gold-400 px-3 py-1 font-semibold text-brand-900">
+            {formatPrice(today.unpaid_amount)} to collect
+          </span>
+        )}
+      </div>
+    </Link>
+  )
+}
+
+/** Camera-style frame with a sweeping scan line and the page title. */
+function Viewfinder() {
+  return (
+    <div className="relative mx-auto aspect-[2/1] w-full max-w-sm overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-stone-800 to-stone-950 text-white shadow-warm-lg">
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,rgb(20_184_166/0.25),transparent_60%)]" />
+      {['top-4 left-4 border-t-[3px] border-l-[3px] rounded-tl-xl', 'top-4 right-4 border-t-[3px] border-r-[3px] rounded-tr-xl',
+        'bottom-4 left-4 border-b-[3px] border-l-[3px] rounded-bl-xl', 'bottom-4 right-4 border-b-[3px] border-r-[3px] rounded-br-xl'].map((c) => (
+        <span aria-hidden key={c} className={`absolute size-8 border-gold-400 ${c}`} />
+      ))}
+      <div className="absolute inset-0 flex flex-col items-center justify-center px-10 text-center">
+        <span aria-hidden className="text-4xl drop-shadow-lg">🎁</span>
+        <h1 className="mt-1 font-display text-2xl leading-tight font-bold">Scan a product</h1>
+        <p className="text-xs text-white/70">Fill the frame with one product, plain background</p>
+      </div>
+      <span aria-hidden className="absolute inset-x-8 h-0.5 animate-scan rounded-full bg-brand-100 shadow-[0_0_14px_3px_rgb(45_212_191/0.75)]" />
     </div>
   )
 }

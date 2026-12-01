@@ -32,6 +32,10 @@ inventory.PRODUCTS_DIR = tmp / "PRODUCTS"
 inventory.PRODUCTS_DIR.mkdir()
 orders.ORDERS_FILE = tmp / "orders.json"
 orders.SHOP_FILE = tmp / "shop.json"
+import gallery  # noqa: E402
+gallery.GALLERY_FILE = tmp / "gallery.json"
+gallery.GALLERY_DIR = tmp / "GALLERY"
+gallery.GALLERY_DIR.mkdir()
 auth.DATA_FILE = tmp / "auth.json"
 inventory._state.update(products=None, mtime=None)
 inventory._save([{"id": "car", "name": "Car", "description": "red", "category": "Cars", "quantity": 7,
@@ -47,7 +51,7 @@ import main  # noqa: E402
 PUBLIC = {  # the complete list of what customers may call
     ("GET", "/auth/status"), ("POST", "/auth/setup"), ("POST", "/auth/login"), ("POST", "/auth/logout"),
     ("GET", "/public/shop"), ("GET", "/public/categories"), ("GET", "/public/products"),
-    ("GET", "/public/products/page"), ("GET", "/public/products/{product_id}"), ("POST", "/public/search-by-boxes"),
+    ("GET", "/public/products/page"), ("GET", "/public/products/{product_id}"), ("POST", "/public/search-by-boxes"), ("GET", "/public/gallery"),
     ("GET", "/{path:path}"), ("GET", "/"),
 }
 
@@ -60,7 +64,7 @@ def check(condition, label):
 
 def fill(path):
     return (path.replace("{product_id}", "car").replace("{image_id}", "x").replace("{order_id}", "x")
-            .replace("{scan_id}", "x").replace("{path:path}", "inventory"))
+            .replace("{scan_id}", "x").replace("{photo_id}", "x").replace("{path:path}", "inventory"))
 
 
 # --- 1. every endpoint: public only if on the list, otherwise login required
@@ -87,7 +91,8 @@ check(all("quantity" not in p and "images" not in p and "created_at" not in p fo
 detail = visitor.get("/public/products/car").json()
 check("quantity" not in detail and detail["price"] == 399 and detail["images"] == [], "public product detail is safe")
 check([p["id"] for p in visitor.get("/public/products", params={"q": "red"}).json()] == ["car"], "public search works")
-check(set(visitor.get("/public/shop").json()) == {"name", "address", "phone"}, "public shop: contact details only")
+check(set(visitor.get("/public/shop").json()) == {"name", "address", "phone", "gallery_count"},
+      "public shop: contact details (and how many shop photos) only")
 check(visitor.get("/public/products/nope").status_code == 404, "unknown product -> 404")
 
 # --- 3. customer "find by photo": they mark boxes; results are customer-safe,

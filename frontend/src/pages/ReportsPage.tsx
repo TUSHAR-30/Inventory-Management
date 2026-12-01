@@ -95,9 +95,9 @@ export default function ReportsPage() {
       <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1" role="tablist" aria-label="Period">
         {PERIODS.map((p) => (
           <button key={p.value} type="button" role="tab" aria-selected={period === p.value} onClick={() => setPeriod(p.value)}
-            className={`shrink-0 rounded-full px-3 py-1.5 text-sm font-medium ring-1 ${period === p.value
+            className={`h-9 shrink-0 rounded-full px-3.5 text-sm font-semibold ring-1 transition active:scale-95 ${period === p.value
               ? 'bg-brand-700 text-white ring-brand-700'
-              : 'bg-white text-stone-700 ring-stone-300 dark:bg-stone-900 dark:text-stone-300 dark:ring-stone-700'}`}>
+              : 'bg-white text-stone-700 ring-stone-900/10 dark:bg-stone-900 dark:text-stone-300 dark:ring-stone-700'}`}>
             {p.label}
           </button>
         ))}
@@ -319,7 +319,7 @@ function Tile({ label, value, sub, tone }: { label: string; value: string; sub: 
   return (
     <Card className="!p-3">
       <p className="text-xs font-medium text-stone-500">{label}</p>
-      <p className={`mt-0.5 text-2xl font-bold tracking-tight tabular-nums ${
+      <p className={`mt-0.5 font-display text-3xl leading-9 font-bold tabular-nums ${
         tone === 'bad' ? 'text-red-700 dark:text-red-400' : tone === 'good' ? 'text-emerald-700 dark:text-emerald-400' : ''}`}>
         {value}
       </p>

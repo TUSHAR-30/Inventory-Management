@@ -59,20 +59,20 @@ export default function OrdersPage() {
     <div className="space-y-4">
       <SalesTabs />
       <PageTitle action={
-        <Link to="/cart" className="rounded-xl bg-brand-700 px-3 py-2 text-sm font-semibold text-white">
-          {cart.count ? `Order in progress (${cart.count})` : '+ New order'}
+        <Link to="/cart" className="inline-flex h-10 items-center gap-1 rounded-full bg-gradient-to-b from-brand-600 to-brand-700 px-4 text-sm font-semibold text-white shadow-warm transition active:scale-95">
+          {cart.count ? `Order in progress (${cart.count})` : <><span aria-hidden className="text-lg leading-none">+</span> New order</>}
         </Link>
       }>
         Orders
       </PageTitle>
 
-      <div className="flex gap-1 overflow-x-auto" role="tablist">
+      <div className="grid grid-cols-4 gap-1 rounded-full bg-white p-1 shadow-warm ring-1 ring-stone-900/5 dark:bg-stone-900 dark:ring-stone-800" role="tablist">
         {PERIODS.map((p) => (
           <button key={p.value} type="button" role="tab" aria-selected={period === p.value}
             onClick={() => setPeriod(p.value)}
-            className={`shrink-0 rounded-full px-3 py-1 text-sm font-medium ring-1 ${period === p.value
-              ? 'bg-brand-700 text-white ring-brand-700'
-              : 'bg-white text-stone-700 ring-stone-300 dark:bg-stone-900 dark:text-stone-300 dark:ring-stone-700'}`}>
+            className={`h-9 rounded-full text-sm font-semibold whitespace-nowrap transition ${period === p.value
+              ? 'bg-brand-700 text-white shadow-sm'
+              : 'text-stone-600 hover:bg-cream-100 dark:text-stone-400 dark:hover:bg-stone-800'}`}>
             {p.label}
           </button>
         ))}
@@ -98,9 +98,9 @@ export default function OrdersPage() {
       <div className="flex gap-2" role="tablist">
         {(['all', 'unpaid', 'cancelled'] as Show[]).map((s) => (
           <button key={s} type="button" role="tab" aria-selected={show === s} onClick={() => setShow(s)}
-            className={`rounded-full px-3 py-1 text-sm font-medium ring-1 ${show === s
-              ? 'bg-stone-800 text-white ring-stone-800 dark:bg-stone-200 dark:text-stone-900'
-              : 'bg-white text-stone-700 ring-stone-300 dark:bg-stone-900 dark:text-stone-300 dark:ring-stone-700'}`}>
+            className={`h-9 rounded-full px-3.5 text-sm font-semibold transition active:scale-95 ${show === s
+              ? 'bg-stone-900 text-white shadow-sm dark:bg-white dark:text-stone-900'
+              : 'bg-white text-stone-700 ring-1 ring-stone-900/10 dark:bg-stone-900 dark:text-stone-300 dark:ring-stone-700'}`}>
             {{ all: 'All', unpaid: 'Unpaid', cancelled: 'Cancelled' }[s]}
           </button>
         ))}
@@ -108,27 +108,40 @@ export default function OrdersPage() {
 
       {error && <ErrorBox>{error}</ErrorBox>}
       {!orders && !error && <div className="py-10 text-center text-brand-700"><Spinner className="size-8" /></div>}
-      {orders?.length === 0 && <p className="py-10 text-center text-stone-500">No orders here.</p>}
+      {orders?.length === 0 && (
+        <div className="animate-rise rounded-3xl bg-white px-6 py-10 text-center shadow-warm ring-1 ring-stone-900/5 dark:bg-stone-900 dark:ring-stone-800">
+          <div aria-hidden className="text-4xl">🧾</div>
+          <p className="mt-2 font-display text-xl font-bold">No orders here</p>
+          <p className="mt-1 text-sm text-stone-500">
+            {query ? 'Nothing matches that search.' : 'Sales appear here as soon as you make them.'}
+          </p>
+        </div>
+      )}
 
       <ul className="space-y-2">
-        {orders?.map((o) => (
-          <li key={o.id}>
+        {orders?.map((o, i) => (
+          <li key={o.id} className="animate-rise" style={{ animationDelay: `${Math.min(i, 10) * 25}ms` }}>
             <Link to={`/sales/${o.id}`}
-              className="flex items-center gap-3 rounded-2xl bg-white p-3 ring-1 ring-stone-200 hover:ring-brand-600 dark:bg-stone-900 dark:ring-stone-800">
+              className="flex items-center gap-3 rounded-3xl bg-white p-3 shadow-warm ring-1 ring-stone-900/5 transition hover:ring-brand-600 active:scale-[0.99] dark:bg-stone-900 dark:ring-stone-800">
+              <span aria-hidden className={`flex h-11 min-w-11 shrink-0 items-center justify-center rounded-2xl px-2 font-display text-xs font-bold tabular-nums ${
+                o.status === 'cancelled' ? 'bg-stone-100 text-stone-400 dark:bg-stone-800'
+                  : o.payment.status === 'unpaid' ? 'bg-gold-300/40 text-amber-800 dark:text-amber-300'
+                  : 'bg-brand-50 text-brand-800 dark:bg-brand-800/30 dark:text-brand-500'}`}>
+                #{o.number}
+              </span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="font-bold">#{o.number}</span>
+                  <span className="truncate font-semibold">{o.customer?.name || `Order #${o.number}`}</span>
                   <OrderBadge order={o} />
                   <ReturnBadge order={o} />
                 </div>
                 <div className="truncate text-sm text-stone-500">
                   {period === 'today' || period === 'yesterday' ? formatTime(o.created_at) : formatDateTime(o.created_at)}
-                  {' · '}{o.items.reduce((n, i) => n + i.quantity, 0)} items
-                  {o.customer?.name ? ` · ${o.customer.name}` : ''}
+                  {' · '}{itemCount(o)} item{itemCount(o) === 1 ? '' : 's'}
                 </div>
               </div>
               <span className="text-right">
-                <span className={`block font-semibold tabular-nums ${o.status === 'cancelled' ? 'text-stone-400 line-through' : ''}`}>
+                <span className={`block font-display text-lg font-bold tabular-nums ${o.status === 'cancelled' ? 'text-stone-400 line-through' : ''}`}>
                   {formatPrice(o.status === 'cancelled' ? o.total : o.net_total)}
                 </span>
                 {o.returned_amount > 0 && (
@@ -146,9 +159,11 @@ export default function OrdersPage() {
 function Stat({ label, value, hint, warn }: { label: string; value: string; hint?: string; warn?: boolean }) {
   return (
     <Card className="!p-3">
-      <div className="text-xs text-stone-500">{label}</div>
-      <div className={`truncate text-lg font-bold tabular-nums ${warn ? 'text-amber-700 dark:text-amber-400' : ''}`}>{value}</div>
+      <div className="text-[11px] font-semibold tracking-wider text-stone-500 uppercase">{label}</div>
+      <div className={`truncate font-display text-xl font-bold tabular-nums ${warn ? 'text-amber-700 dark:text-amber-400' : ''}`}>{value}</div>
       {hint && <div className="text-xs text-stone-500">{hint}</div>}
     </Card>
   )
 }
+
+const itemCount = (o: Order) => o.items.reduce((n, item) => n + item.quantity, 0)

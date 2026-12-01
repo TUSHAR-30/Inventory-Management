@@ -5,11 +5,14 @@ import { useEffect, useMemo, useRef } from 'react'
 const MAX_SIDE = 1280
 const QUALITY = 0.88
 
-export async function shrinkImage(file: File): Promise<Blob> {
+export const shrinkImage = (file: File) => shrinkImageTo(file, MAX_SIDE)
+
+/** Same, to a chosen size (shop gallery photos are kept sharper). */
+export async function shrinkImageTo(file: File, maxSide: number): Promise<Blob> {
   try {
     // 'from-image' applies the phone's EXIF rotation.
     const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
-    const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height))
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height))
     const width = Math.round(bitmap.width * scale)
     const height = Math.round(bitmap.height * scale)
 

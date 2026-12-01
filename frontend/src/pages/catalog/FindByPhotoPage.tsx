@@ -8,7 +8,7 @@ import { PhotoInput } from '../../components/PhotoInput'
 import { Button, Card, ErrorBox, Spinner } from '../../components/ui'
 import { shrinkImage, useObjectUrls } from '../../lib/image'
 import { ProductGrid } from './CatalogPage'
-import { VisitUs } from './CatalogLayout'
+import { ScanIcon, VisitUs } from './CatalogLayout'
 
 const MAX_PRODUCTS = 5 // same limit as the server
 
@@ -88,26 +88,34 @@ export default function FindByPhotoPage() {
     <div className="space-y-4 pb-24">
       <div>
         <div className="flex items-center justify-between gap-3">
-          <h1 className="text-xl font-bold">Do we have these products?</h1>
+          <h1 className="font-display text-2xl leading-tight font-bold">Do we have these products?</h1>
           {/* Always reachable: start over with a new photo (no reload needed). */}
           {phase.name !== 'idle' && phase.name !== 'searching' && (
             <button type="button" onClick={() => { reset(); window.scrollTo(0, 0) }}
-              className="flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-sm font-semibold text-stone-700 ring-1 ring-stone-300 hover:bg-stone-100 dark:text-stone-300 dark:ring-stone-700 dark:hover:bg-stone-800">
+              className="flex shrink-0 items-center gap-1 rounded-full bg-white px-3 py-1.5 text-sm font-semibold text-stone-700 shadow-warm ring-1 ring-stone-900/10 transition hover:bg-cream-100 active:scale-95 dark:bg-stone-900 dark:text-stone-300 dark:ring-stone-700 dark:hover:bg-stone-800">
               <span aria-hidden>✕</span> Clear
             </button>
           )}
         </div>
-        <p className="text-sm text-stone-500">
-          {phase.name === 'marking'
-            ? 'Draw a box around each product you want to check (drag across it).'
-            : 'Take or choose a photo, mark the products in it, and we’ll show you which ones we have, with prices.'}
-        </p>
+        {phase.name !== 'idle' && (
+          <p className="text-sm text-stone-500">
+            {phase.name === 'marking'
+              ? 'Draw a box around each product you want to check (drag across it).'
+              : 'Mark the products in a photo and we’ll show you which ones we have, with prices.'}
+          </p>
+        )}
       </div>
 
       {phase.name === 'idle' && (
         <>
+          <HowItWorks />
           <PhotoInput onFiles={choose} big takeLabel="Take a photo" />
-          <p className="text-xs text-stone-400">Your photo is only used for this search and isn’t saved.</p>
+          <p className="flex items-center justify-center gap-1.5 text-xs text-stone-500">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="size-3.5" aria-hidden>
+              <rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" />
+            </svg>
+            Your photo is only used for this search and isn’t saved.
+          </p>
         </>
       )}
 
@@ -130,7 +138,7 @@ export default function FindByPhotoPage() {
       )}
 
       {(phase.name === 'searching' || phase.name === 'results' || phase.name === 'error') && photoUrl && (
-        <div className="relative overflow-hidden rounded-2xl bg-stone-900">
+        <div className="relative overflow-hidden rounded-3xl bg-stone-900 shadow-warm-lg">
           <img src={photoUrl} alt="Your photo" onLoad={restore}
             className={`block w-full ${phase.name === 'searching' ? 'opacity-50' : ''}`} />
           {(phase.name === 'results' ? phase.result.items.map((i) => ({ box: i.box, status: i.status })) :
@@ -146,9 +154,16 @@ export default function FindByPhotoPage() {
             )
           })}
           {phase.name === 'searching' && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-white" role="status">
-              <Spinner className="size-8" />
-              <p className="font-semibold">Looking in our shop…</p>
+            <div className="absolute inset-0 text-white" role="status">
+              {/* A glowing line sweeps the photo while the shop is searched. */}
+              <div aria-hidden className="absolute inset-x-0 h-16 -translate-y-1/2 animate-scan bg-gradient-to-b from-transparent via-brand-500/35 to-transparent">
+                <div className="absolute inset-x-0 top-1/2 h-0.5 bg-brand-100 shadow-[0_0_14px_3px_rgb(45_212_191/0.8)]" />
+              </div>
+              <div className="absolute inset-x-0 bottom-4 flex justify-center">
+                <p className="flex items-center gap-2 rounded-full bg-stone-900/75 px-4 py-2 text-sm font-semibold backdrop-blur">
+                  <Spinner className="size-4" /> Looking in our shop…
+                </p>
+              </div>
             </div>
           )}
         </div>
@@ -169,7 +184,7 @@ export default function FindByPhotoPage() {
           <ol className="space-y-4">
             {phase.result.items.map((item, n) => (
               <li key={n} className="space-y-2">
-                <p className="flex items-center gap-2 font-semibold">
+                <p className="flex items-center gap-2 font-display text-lg font-bold">
                   <span className={`flex size-6 shrink-0 items-center justify-center rounded-md text-xs font-bold ${RESULT_STYLE[item.status].badge}`}>
                     {n + 1}
                   </span>
@@ -183,7 +198,7 @@ export default function FindByPhotoPage() {
           </ol>
 
           {phase.result.items.some((i) => i.status === 'unknown') && (
-            <Card className="space-y-2 text-sm">
+            <Card className="space-y-3 !rounded-3xl text-sm shadow-warm">
               <p>A product we couldn’t find may still be in the shop, or we can order it. Call or visit us.</p>
               {shop && <VisitUs shop={shop} compact />}
             </Card>
@@ -197,5 +212,39 @@ export default function FindByPhotoPage() {
         </>
       )}
     </div>
+  )
+}
+
+/** Start screen: three friendly steps with a little scanning animation. */
+function HowItWorks() {
+  const steps: [string, string][] = [
+    ['Snap', 'Take or choose a photo'],
+    ['Mark', 'Box each product'],
+    ['See', 'Which we have + prices'],
+  ]
+  return (
+    <section className="relative animate-rise overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-brand-700 via-brand-800 to-brand-900 p-5 text-white shadow-warm-lg">
+      <div aria-hidden className="pointer-events-none absolute -top-16 -right-12 size-44 rounded-full bg-gold-400/25 blur-2xl" />
+      <div className="relative flex items-center gap-4">
+        <div aria-hidden className="relative flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white/10 ring-1 ring-white/20">
+          <span className="text-4xl">🧸</span>
+          <ScanIcon className="absolute inset-1.5 size-[4.25rem] text-gold-300" />
+          <span className="absolute inset-x-2 h-0.5 animate-scan rounded-full bg-white shadow-[0_0_10px_white]" />
+        </div>
+        <div className="min-w-0">
+          <p className="font-display text-xl leading-tight font-bold">Seen something you like?</p>
+          <p className="mt-1 text-sm text-brand-100/90">Show us a photo. We’ll check our shelves for you, up to {MAX_PRODUCTS} products at once.</p>
+        </div>
+      </div>
+      <ol className="relative mt-4 grid grid-cols-3 gap-2">
+        {steps.map(([title, text], i) => (
+          <li key={title} className="rounded-2xl bg-white/10 p-2.5 ring-1 ring-white/15">
+            <span className="flex size-6 items-center justify-center rounded-full bg-gold-400 text-xs font-bold text-brand-900">{i + 1}</span>
+            <p className="mt-1.5 text-sm font-semibold">{title}</p>
+            <p className="text-xs leading-4 text-brand-100/85">{text}</p>
+          </li>
+        ))}
+      </ol>
+    </section>
   )
 }

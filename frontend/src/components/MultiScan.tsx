@@ -219,7 +219,7 @@ export function MultiScan() {
           {marks.length === 0 ? 'No items marked yet.' : `${marks.length} item${marks.length === 1 ? '' : 's'} marked`}
           {marks.length >= MAX_MARKED && ` (the most for one photo)`}
         </p>
-        <div className="fixed inset-x-0 bottom-16 z-20 mx-auto max-w-2xl px-4 pb-[env(safe-area-inset-bottom)]">
+        <div className="fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-2xl px-4">
           <Card className="grid grid-cols-[auto_1fr] gap-2 !p-3 shadow-lg">
             <Button variant="secondary" onClick={() => setPhase({ name: 'choose', photo: phase.photo })}>Back</Button>
             <Button disabled={marks.length === 0} onClick={() => matchMarked(phase.photo, marks)}>
@@ -306,7 +306,7 @@ export function MultiScan() {
           )}
 
           {/* sticky summary */}
-          <div className="fixed inset-x-0 bottom-16 z-20 mx-auto max-w-2xl px-4 pb-[env(safe-area-inset-bottom)]">
+          <div className="fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-2xl px-4">
             <Card className="space-y-2 !p-3 shadow-lg">
               {short.length > 0 && (
                 <p className="text-xs font-medium text-red-700 dark:text-red-400">

@@ -51,12 +51,12 @@ export default function InventoryPage() {
     <div>
       <PageTitle
         action={
-          <Link to="/add" className="rounded-xl bg-brand-700 px-3 py-2 text-sm font-semibold text-white">
-            + Add
+          <Link to="/add" className="inline-flex h-10 items-center gap-1 rounded-full bg-gradient-to-b from-brand-600 to-brand-700 px-4 text-sm font-semibold text-white shadow-warm transition active:scale-95">
+            <span aria-hidden className="text-lg leading-none">+</span> Add
           </Link>
         }
       >
-        Inventory {data && <span className="text-base font-normal text-stone-500">({data.searched})</span>}
+        Inventory {data && <span className="ml-1 align-middle rounded-full bg-white px-2.5 py-0.5 font-sans text-sm font-semibold text-stone-500 ring-1 ring-stone-900/10 dark:bg-stone-900 dark:ring-stone-700">{data.searched}</span>}
       </PageTitle>
 
       <SearchBox value={f.search} onChange={f.setSearch} />
@@ -92,22 +92,29 @@ export default function InventoryPage() {
 
       {error && <ErrorBox>{error}</ErrorBox>}
       {!data && !error && <div className="py-10 text-center text-brand-700"><Spinner className="size-8" /></div>}
-      {data && data.total === 0 && <p className="py-10 text-center text-stone-500">No products here.</p>}
+      {data && data.total === 0 && (
+        <div className="animate-rise rounded-3xl bg-white px-6 py-10 text-center shadow-warm ring-1 ring-stone-900/5 dark:bg-stone-900 dark:ring-stone-800">
+          <div aria-hidden className="text-4xl">📦</div>
+          <p className="mt-2 font-display text-xl font-bold">No products here</p>
+          <p className="mt-1 text-sm text-stone-500">Try another search or clear the filters.</p>
+        </div>
+      )}
 
       <ul aria-busy={loading}
-        className={`grid grid-cols-2 gap-3 transition-opacity sm:grid-cols-3 md:grid-cols-4 ${loading && data ? 'opacity-50' : ''}`}>
-        {data?.items.map((p) => (
-          <li key={p.id}>
+        key={result?.key} className={`grid grid-cols-2 gap-3 transition-opacity sm:grid-cols-3 md:grid-cols-3 ${loading && data ? 'opacity-50' : ''}`}>
+        {data?.items.map((p, i) => (
+          <li key={p.id} className="animate-rise" style={{ animationDelay: `${Math.min(i, 11) * 30}ms` }}>
             <Link to={`/item/${p.id}`}
-              className="block overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 hover:ring-brand-600 dark:bg-stone-900 dark:ring-stone-800">
-              <Thumb url={p.thumbnail_url} alt={p.name} className="aspect-square w-full" />
-              <div className="space-y-1 p-3">
-                <div className="truncate font-semibold">{p.name}</div>
-                {p.category && <div className="truncate text-xs text-stone-500">{p.category}</div>}
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-sm">{formatPrice(p.price)}</span>
-                  <StockBadge quantity={p.quantity} />
-                </div>
+              className="group block h-full overflow-hidden rounded-3xl bg-white p-2 shadow-warm ring-1 ring-stone-900/5 transition duration-300 hover:-translate-y-0.5 hover:shadow-warm-lg focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:outline-none active:scale-[0.98] dark:bg-stone-900 dark:ring-stone-800">
+              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-b from-white to-cream-100 dark:from-stone-100 dark:to-stone-200">
+                <Thumb url={p.thumbnail_url} alt={p.name}
+                  className={`aspect-square w-full !bg-transparent p-1.5 transition duration-500 group-hover:scale-105 ${p.quantity <= 0 ? 'opacity-60 grayscale' : ''}`} />
+                <span className="absolute top-2 left-2"><StockBadge quantity={p.quantity} floating /></span>
+              </div>
+              <div className="px-1.5 pt-2.5 pb-1">
+                <p className="h-4 truncate text-[11px] leading-4 font-semibold tracking-wider text-stone-400 uppercase">{p.category}</p>
+                <p className="line-clamp-2 min-h-[2.5rem] text-sm leading-5 font-semibold">{p.name}</p>
+                <p className="mt-1 font-display text-lg leading-6 font-bold text-brand-800 dark:text-brand-500">{formatPrice(p.price)}</p>
               </div>
             </Link>
           </li>

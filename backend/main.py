@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 import auth
 import browse
+import gallery
 import inventory
 import multi_scan
 import orders
@@ -34,6 +35,7 @@ app = FastAPI(
 )
 
 app.mount(inventory.MEDIA_URL, StaticFiles(directory=inventory.PRODUCTS_DIR), name="media")
+app.mount(gallery.GALLERY_URL, StaticFiles(directory=gallery.GALLERY_DIR), name="gallery-media")  # shop photos: public
 
 
 def _openapi_with_file_pickers():
@@ -772,6 +774,51 @@ def update_shop(shop: ShopIn):
     return orders.update_shop(shop.model_dump(exclude_unset=True, exclude_none=True))
 
 
+# ---------------------------------------------------------------- shop gallery
+
+class GalleryPhoto(BaseModel):
+    id: str
+    url: str        # up to 2000 px
+    thumb_url: str  # up to 720 px
+    caption: str
+    width: int
+    height: int
+
+
+class CaptionIn(BaseModel):
+    caption: str = Field("", max_length=gallery.MAX_CAPTION)
+
+
+class GalleryOrderIn(BaseModel):
+    ids: List[str] = Field(..., max_length=gallery.MAX_PHOTOS)
+
+
+@app.get("/gallery", response_model=List[GalleryPhoto])
+def owner_gallery():
+    return gallery.list_photos()
+
+
+@app.post("/gallery", response_model=List[GalleryPhoto], status_code=201)
+def add_gallery_photos(files: List[UploadFile] = File(...)):
+    """Add shop photos (at the end; the first photo is the cover)."""
+    return gallery.add_photos(read_uploads(files))
+
+
+@app.patch("/gallery/{photo_id}", response_model=List[GalleryPhoto])
+def caption_gallery_photo(photo_id: str, body: CaptionIn):
+    return gallery.set_caption(photo_id, body.caption)
+
+
+@app.put("/gallery/order", response_model=List[GalleryPhoto])
+def reorder_gallery(body: GalleryOrderIn):
+    return gallery.reorder(body.ids)
+
+
+@app.delete("/gallery/{photo_id}", response_model=List[GalleryPhoto])
+def delete_gallery_photo(photo_id: str):
+    return gallery.delete(photo_id)
+
+
 # ---------------------------------------------------------------- frontend
 
 # ---------------------------------------------------------------- owner login
@@ -859,6 +906,7 @@ class PublicShop(BaseModel):
     name: str
     address: str
     phone: str
+    gallery_count: int = 0  # shop photos to show (the Gallery tab is hidden at 0)
 
 
 class PublicMarkedItem(BaseModel):
@@ -892,7 +940,14 @@ def public_view(product):
 @auth.public
 def public_shop():
     shop = orders.get_shop()
-    return {"name": shop["name"], "address": shop["address"], "phone": shop["phone"]}
+    return {"name": shop["name"], "address": shop["address"], "phone": shop["phone"],
+            "gallery_count": gallery.count()}
+
+
+@app.get("/public/gallery", response_model=List[GalleryPhoto])
+@auth.public
+def public_gallery():
+    return gallery.list_photos()
 
 
 @app.get("/public/categories", response_model=List[CategoryOut])
