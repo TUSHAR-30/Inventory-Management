@@ -18,3 +18,9 @@ httpx==0.29.0
 
 # Multi-item scan: OWLv2 object finder (model downloaded on first use, ~600 MB)
 transformers==5.24.1
+
+# Database (Postgres + pgvector) and photo storage (S3-compatible)
+psycopg[binary]==3.3.9
+psycopg-pool==3.3.3
+pgvector==0.5.1
+boto3==1.44.17

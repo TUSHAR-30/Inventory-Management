@@ -29,13 +29,9 @@ import auth  # noqa: E402
 import inventory  # noqa: E402
 import orders  # noqa: E402
 
-tmp = Path(tempfile.mkdtemp())
-inventory.DB_FILE = tmp / "products.json"
-inventory.PRODUCTS_DIR = tmp / "PRODUCTS"
-orders.ORDERS_FILE = tmp / "orders.json"
-orders.SHOP_FILE = tmp / "shop.json"
-auth.DATA_FILE = tmp / "auth.json"
-folder = inventory.PRODUCTS_DIR / "toy"
+import testsupport  # noqa: E402
+tmp = testsupport.use_temp_storage()
+folder = (tmp / "PRODUCTS") / "toy"
 folder.mkdir(parents=True)
 
 
@@ -55,11 +51,10 @@ def half_red_half_blue(fmt="JPEG", exif_orientation=None):
 (folder / "a.jpg").write_bytes(half_red_half_blue())
 (folder / "b.png").write_bytes(half_red_half_blue("PNG"))
 (folder / "c.jpg").write_bytes(half_red_half_blue(exif_orientation=6))  # phone photo tagged "rotate 90"
-inventory._save([{"id": "toy", "name": "Toy", "description": "", "category": "", "quantity": 1, "price": 100,
+inventory.import_products([{"id": "toy", "name": "Toy", "description": "", "category": "", "quantity": 1, "price": 100,
                   "folder": "toy", "model": "stub", "created_at": inventory.now(), "updated_at": inventory.now(),
                   "images": [{"id": i, "file": f, "source": "upload", "created_at": inventory.now(), "embedding": [0.0, 0.0]}
                              for i, f in [("a", "a.jpg"), ("b", "b.png"), ("c", "c.jpg"), ("old", None)]]}])
-inventory._state.update(products=None, mtime=None)
 
 from fastapi.testclient import TestClient  # noqa: E402
 import main  # noqa: E402
@@ -95,7 +90,7 @@ check(colour(im, 100, 50) == "red" and colour(im, 100, 350) == "blue", "clockwis
 check(product["images"][0]["id"] == "a" and product["thumbnail_url"] == a["url"], "same photo id and still the main photo")
 check(not (folder / "a.jpg").exists() and a["url"].endswith(".jpg") and "a.jpg" not in a["url"],
       "new file name (no stale cached copy), old file removed")
-check(json.loads(inventory.DB_FILE.read_text())[0]["images"][0]["embedding"] == [200.0, 400.0],
+check(inventory.export_products()[0]["images"][0]["embedding"] == [200.0, 400.0],
       "AI re-analysed the edited photo")
 
 # --- crop the right half of the PNG: only blue left, stays PNG
@@ -130,10 +125,9 @@ check(owner.post("/products/toy/images/nope/edit", json={"rotate": 90}).status_c
 check(visitor.post("/products/toy/images/a/edit", json={"rotate": 90}).status_code == 401, "only the owner can edit photos")
 
 # --- which photos customers may see
-# Startup gave the old photos explicit flags: only the main photo (a) is shown.
+# Importing old photos (no flag yet) shows only the main photo (a).
 check([i["public"] for i in owner.get("/products/toy").json()["images"]] == [True, False, False, False],
       "existing photos: only the main one is shown to customers")
-check(len(list(tmp.glob("products.json.bak-*"))) == 1, "a backup was made next to the data file (not in the real data folder)")
 pub = visitor.get("/public/products/toy").json()
 check(len(pub["images"]) == 1 and pub["thumbnail_url"] == pub["images"][0], "customers get only the shown photo")
 
@@ -158,7 +152,7 @@ product = owner.post("/products/toy/images/c/edit", json={"rotate": 90}).json()
 check(next(i for i in product["images"] if i["id"] == "c")["public"], "editing a photo keeps its visibility")
 
 # AI still uses every photo, shown or hidden
-db = json.loads(inventory.DB_FILE.read_text())
+db = inventory.export_products()
 check(all(i["embedding"] for i in db[0]["images"] if i["file"]), "hidden photos keep their AI data (recognition uses all)")
 
 # new photos: a new product shows its first photo only; later photos start hidden

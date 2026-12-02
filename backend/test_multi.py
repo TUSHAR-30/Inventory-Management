@@ -33,12 +33,8 @@ import inventory  # noqa: E402
 import orders  # noqa: E402
 import scans  # noqa: E402
 
-tmp = Path(tempfile.mkdtemp())
-inventory.DB_FILE = tmp / "products.json"
-inventory.PRODUCTS_DIR = tmp / "PRODUCTS"
-orders.ORDERS_FILE = tmp / "orders.json"
-orders.SHOP_FILE = tmp / "shop.json"
-auth.DATA_FILE = tmp / "auth.json"
+import testsupport  # noqa: E402
+tmp = testsupport.use_temp_storage()
 scans.SCANS_DIR = tmp / "scans"
 scans.SCANS_DIR.mkdir()
 
@@ -56,13 +52,12 @@ def mix(*vs):
 
 CAR, DOLL, BALL = unit(0), unit(1), unit(2)
 for pid in ("car", "doll", "ball"):
-    (inventory.PRODUCTS_DIR / pid).mkdir(parents=True)
-inventory._save([{"id": pid, "name": pid.title(), "description": "", "category": "", "quantity": 5, "price": 100,
+    ((tmp / "PRODUCTS") / pid).mkdir(parents=True)
+inventory.import_products([{"id": pid, "name": pid.title(), "description": "", "category": "", "quantity": 5, "price": 100,
                   "folder": pid, "model": "stub", "created_at": inventory.now(), "updated_at": inventory.now(),
                   "images": [{"id": f"{pid}-1", "file": None, "source": "legacy", "public": False,
                               "created_at": inventory.now(), "embedding": vec.tolist()}]}
                  for pid, vec in (("car", CAR), ("doll", DOLL), ("ball", BALL))])
-inventory._state.update(products=None, mtime=None)
 
 from fastapi.testclient import TestClient  # noqa: E402
 import main  # noqa: E402

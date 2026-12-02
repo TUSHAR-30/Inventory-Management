@@ -1,21 +1,23 @@
-"""Counter sales: orders (data/orders.json) and shop details (data/shop.json).
+"""Counter sales: orders (Postgres "orders" table; the whole order is kept as
+JSON) and shop details (the "settings" table).
 
 Stock rule (strict): an order can only be created if every item is in stock.
 Creating an order reduces stock immediately; cancelling puts it back.
-Orders and products are changed under the SAME lock as the inventory, so two
-sales can never both take the last item.
+Each sale / return / exchange / cancel is ONE database transaction that locks
+the product rows it touches, so two sales can never both take the last item,
+and a failure part-way changes nothing.
 """
-import json
 import re
 import uuid
 from datetime import datetime, timezone
 
-from inventory import (DATA_DIR, BadRequest, Conflict, NotFound, _find, _load,
-                       _lock, _save, now, product_index)
+from psycopg.types.json import Jsonb
 
-ORDERS_FILE = DATA_DIR / "orders.json"
-SHOP_FILE = DATA_DIR / "shop.json"
+import db
+from inventory import BadRequest, Conflict, NotFound, _find, now, product_index
+
 FIRST_ORDER_NUMBER = 1001
+ORDER_NUMBER_LOCK = 7_310_001  # advisory lock id: one new receipt number at a time
 PAYMENT_METHODS = {"cash", "upi", "card", "other"}
 
 DEFAULT_SHOP = {"name": "ToyStock", "address": "", "phone": "",
@@ -38,23 +40,47 @@ def _parse_time(value):
 
 # ---------------------------------------------------------------- storage
 
-def _load_orders():
-    if ORDERS_FILE.exists():
-        return json.loads(ORDERS_FILE.read_text())
-    return {"next_number": FIRST_ORDER_NUMBER, "orders": []}
-
-
-def _save_json(path, data):
-    temp = path.with_suffix(path.suffix + ".tmp")
-    temp.write_text(json.dumps(data, indent=1))
-    temp.replace(path)
-
-
-def _find_order(db, order_id):
-    order = next((o for o in db["orders"] if o["id"] == order_id), None)
-    if order is None:
+def _find_order(conn, order_id, lock=True):
+    """The order; locked for this transaction unless lock=False."""
+    row = conn.execute("SELECT data FROM orders WHERE id = %s" + (" FOR UPDATE" if lock else ""),
+                       (order_id,)).fetchone()
+    if row is None:
         raise NotFound("Order not found")
-    return order
+    return row["data"]
+
+
+def _lock_products(conn, product_ids):
+    """The products an order touches, locked until the transaction ends (in id
+    order, so two sales never wait on each other in a circle). Deleted
+    products are simply missing from the list."""
+    return conn.execute("SELECT id, name, price, cost, quantity FROM products WHERE id = ANY(%s) "
+                        "ORDER BY id FOR UPDATE", (sorted(set(product_ids)),)).fetchall()
+
+
+def _next_number(conn):
+    """Next receipt number, with no gaps: new orders take it one at a time."""
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (ORDER_NUMBER_LOCK,))
+    return conn.execute("SELECT COALESCE(max(number) + 1, %s) AS n FROM orders",
+                        (FIRST_ORDER_NUMBER,)).fetchone()["n"]
+
+
+def _save_order(conn, order, new=False):
+    values = {"id": order["id"], "number": order["number"], "status": order["status"],
+              "created_at": order["created_at"], "phone": (order.get("customer") or {}).get("phone") or None,
+              "payment": (order.get("payment") or {}).get("status"), "data": Jsonb(order)}
+    if new:
+        conn.execute("INSERT INTO orders (id, number, status, created_at, customer_phone, payment_status, data) "
+                      "VALUES (%(id)s, %(number)s, %(status)s, %(created_at)s, %(phone)s, %(payment)s, %(data)s)",
+                      values)
+    else:
+        conn.execute("UPDATE orders SET status = %(status)s, created_at = %(created_at)s, customer_phone = %(phone)s, "
+                     "payment_status = %(payment)s, data = %(data)s WHERE id = %(id)s", values)
+
+
+def all_orders():
+    """Every order, oldest first."""
+    with db.read() as conn:
+        return [r["data"] for r in conn.execute("SELECT data FROM orders ORDER BY number").fetchall()]
 
 
 # ---------------------------------------------------------------- validation
@@ -105,7 +131,7 @@ def _discount(discount, subtotal):
 #
 # _build_order / _build_return validate first, then change stock and the order
 # data IN MEMORY and return the stock moves they made, so a caller can combine
-# them (exchange = return + new order) and save once, or undo on failure.
+# them (exchange = return + new order) and save once, inside one transaction.
 
 def _merge_items(items, empty_message):
     wanted = {}
@@ -119,23 +145,16 @@ def _merge_items(items, empty_message):
     return wanted
 
 
-def _undo(moves):
-    for product, delta in reversed(moves):
-        product["quantity"] -= delta
+def _save_stock(conn, moves):
+    """Write the new stock of every product an order step moved."""
+    changed = {product["id"]: product for product, _ in moves}
+    stamp = now()
+    with conn.cursor() as cur:
+        cur.executemany("UPDATE products SET quantity = %s, updated_at = %s WHERE id = %s",
+                        [(p["quantity"], stamp, pid) for pid, p in changed.items()])
 
 
-def _commit(products, db, moves):
-    """Save stock, then orders. If saving orders fails, undo the stock moves."""
-    _save(products)
-    try:
-        _save_json(ORDERS_FILE, db)
-    except Exception:
-        _undo(moves)
-        _save(products)
-        raise
-
-
-def _build_order(products, db, wanted, discount=None, customer=None, payment=None, note="",
+def _build_order(products, number, wanted, discount=None, customer=None, payment=None, note="",
                  payment_override=None, extra=None, prices=None):
     """`prices` (product_id -> unit price) overrides the stored price for this
     order only; the item then records its list price too."""
@@ -173,7 +192,7 @@ def _build_order(products, db, wanted, discount=None, customer=None, payment=Non
 
     order = {
         "id": str(uuid.uuid4()),
-        "number": db["next_number"],
+        "number": number,
         "status": "completed",
         "items": order_items,
         "subtotal": subtotal,
@@ -194,8 +213,6 @@ def _build_order(products, db, wanted, discount=None, customer=None, payment=Non
         product["quantity"] -= quantity
         product["updated_at"] = now()
         moves.append((product, -quantity))
-    db["orders"].append(order)
-    db["next_number"] += 1
     return order, moves
 
 
@@ -299,11 +316,13 @@ def create_order(items, discount=None, customer=None, payment=None, note=""):
     prices = _item_prices(items)
     customer = _clean_customer(customer)
     payment = _clean_payment(payment)
-    with _lock:
-        products, db = _load(), _load_orders()
-        order, moves = _build_order(products, db, wanted, discount, customer, payment, note, prices=prices)
-        _commit(products, db, moves)
-        return view(order)
+    with db.connect() as conn:
+        products = _lock_products(conn, wanted)
+        order, moves = _build_order(products, _next_number(conn), wanted, discount, customer, payment, note,
+                                    prices=prices)
+        _save_stock(conn, moves)
+        _save_order(conn, order, new=True)
+    return view(order)
 
 
 # ---------------------------------------------------------------- returns
@@ -381,13 +400,14 @@ def create_return(order_id, items, restock=True, reason="", refund_method=None, 
     wanted = _merge_items(items, "Choose at least one item to return")
     if refund_method is not None and refund_method not in PAYMENT_METHODS:
         raise BadRequest(f"Refund method must be one of {sorted(PAYMENT_METHODS)}")
-    with _lock:
-        products, db = _load(), _load_orders()
-        order = _find_order(db, order_id)
+    with db.connect() as conn:
+        order = _find_order(conn, order_id)
+        products = _lock_products(conn, wanted)
         ret, moves, not_restored = _build_return(order, products, wanted, restock, reason,
                                                  refund_method, refund_amount)
-        _commit(products, db, moves)
-        return {**view(order), "stock_not_restored": not_restored}
+        _save_stock(conn, moves)
+        _save_order(conn, order)
+    return {**view(order), "stock_not_restored": not_restored}
 
 
 # ---------------------------------------------------------------- exchanges
@@ -409,35 +429,29 @@ def create_exchange(order_id, return_items, new_items, restock=True, reason="",
     customer_given = customer is not None
     customer = _clean_customer(customer)
 
-    with _lock:
-        products, db = _load(), _load_orders()
-        original = _find_order(db, order_id)
+    with db.connect() as conn:
+        original = _find_order(conn, order_id)
         if original["payment"]["status"] != "paid":
             raise Conflict("Exchanges need a paid order. For an unpaid order, record a return and then a new order.")
+        products = _lock_products(conn, [*back, *out])
 
-        moves = []
-        try:
-            # Returned items go back first, so a faulty item can be swapped for
-            # another unit of the same product.
-            ret, return_moves, not_restored = _build_return(
-                original, products, back, restock, reason, refund_method, refund_amount)
-            moves += return_moves
-            credit = ret["refund_amount"]
+        # Returned items go back first, so a faulty item can be swapped for
+        # another unit of the same product. Any error rolls everything back.
+        ret, moves, not_restored = _build_return(
+            original, products, back, restock, reason, refund_method, refund_amount)
+        credit = ret["refund_amount"]
 
-            def settle(total):
-                due = money(max(0.0, total - credit))
-                if due == 0:  # fully covered by the credit
-                    return {"status": "paid", "method": None, "paid_at": now()}
-                return payment
+        def settle(total):
+            due = money(max(0.0, total - credit))
+            if due == 0:  # fully covered by the credit
+                return {"status": "paid", "method": None, "paid_at": now()}
+            return payment
 
-            new_order, order_moves = _build_order(
-                products, db, out, customer=customer if customer_given else original.get("customer"),
-                note=note or f"Exchange for order #{original['number']}", payment_override=settle,
-                prices=prices)
-            moves += order_moves
-        except Exception:
-            _undo(moves)  # products are cached in memory: undo partial stock changes
-            raise
+        new_order, order_moves = _build_order(
+            products, _next_number(conn), out, customer=customer if customer_given else original.get("customer"),
+            note=note or f"Exchange for order #{original['number']}", payment_override=settle,
+            prices=prices)
+        moves += order_moves
 
         credit_applied = money(min(credit, new_order["total"]))
         cash_refund = money(credit - credit_applied)
@@ -448,18 +462,21 @@ def create_exchange(order_id, return_items, new_items, restock=True, reason="",
         if cash_refund == 0:
             ret["refund_method"] = None  # nothing paid out; it all went to the new order
 
-        _commit(products, db, moves)
-        return {"original": view(original), "new_order": view(new_order),
-                "credit": credit, "credit_applied": credit_applied, "cash_refund": cash_refund,
-                "amount_due": view(new_order)["amount_due"], "stock_not_restored": not_restored}
+        _save_stock(conn, moves)
+        _save_order(conn, original)
+        _save_order(conn, new_order, new=True)
+    index = product_index()
+    new_view = view(new_order, index)
+    return {"original": view(original, index), "new_order": new_view,
+            "credit": credit, "credit_applied": credit_applied, "cash_refund": cash_refund,
+            "amount_due": new_view["amount_due"], "stock_not_restored": not_restored}
 
 
 # ---------------------------------------------------------------- cancel / edit / read
 
 def cancel_order(order_id):
-    with _lock:
-        db = _load_orders()
-        order = _find_order(db, order_id)
+    with db.connect() as conn:
+        order = _find_order(conn, order_id)
         if order["status"] == "cancelled":
             raise Conflict("Order is already cancelled")
         if order.get("returns"):
@@ -467,7 +484,7 @@ def cancel_order(order_id):
         if order.get("exchange_from"):
             raise Conflict("This order came from an exchange. Use Return instead of cancelling.")
 
-        products = _load()
+        products = _lock_products(conn, [i["product_id"] for i in order["items"]])
         moves, not_restored = [], []
         for item in order["items"]:
             product = next((p for p in products if p["id"] == item["product_id"]), None)
@@ -480,15 +497,15 @@ def cancel_order(order_id):
 
         order["status"] = "cancelled"
         order["cancelled_at"] = order["updated_at"] = now()
-        _commit(products, db, moves)
-        return {**view(order), "stock_not_restored": not_restored}
+        _save_stock(conn, moves)
+        _save_order(conn, order)
+    return {**view(order), "stock_not_restored": not_restored}
 
 
 def update_order(order_id, fields):
     """Only payment, customer and note can change; items are fixed."""
-    with _lock:
-        db = _load_orders()
-        order = _find_order(db, order_id)
+    with db.connect() as conn:
+        order = _find_order(conn, order_id)
         if order["status"] == "cancelled" and ("payment" in fields or "customer" in fields):
             raise Conflict("A cancelled order can only have its note changed")
         if "payment" in fields:
@@ -498,13 +515,14 @@ def update_order(order_id, fields):
         if "note" in fields:
             order["note"] = (fields["note"] or "").strip()
         order["updated_at"] = now()
-        _save_json(ORDERS_FILE, db)
-        return view(order)
+        _save_order(conn, order)
+    return view(order)
 
 
 def get_order(order_id):
-    with _lock:
-        return view(_find_order(_load_orders(), order_id))
+    with db.read() as conn:
+        order = _find_order(conn, order_id, lock=False)
+    return view(order)
 
 
 def _in_range(timestamp, start, end):
@@ -514,18 +532,29 @@ def _in_range(timestamp, start, end):
 
 def list_orders(status=None, payment=None, q=None, start=None, end=None, limit=200):
     start, end = _parse_time(start), _parse_time(end)
-    with _lock:
-        orders = _load_orders()["orders"]
+    query = (q or "").strip().lower().lstrip("#")
+    where, params = [], {}
+    if status:
+        where.append("status = %(status)s")
+        params["status"] = status
+    if payment:
+        where.append("status = 'completed' AND payment_status = %(payment)s")
+        params["payment"] = payment
+    if start:
+        where.append("created_at >= %(start)s")
+        params["start"] = start
+    if end:
+        where.append("created_at < %(end)s")
+        params["end"] = end
+    sql = "SELECT data FROM orders" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY number DESC"
+    if not query:
+        sql += " LIMIT %(limit)s"
+        params["limit"] = limit
+    with db.read() as conn:
+        orders = [r["data"] for r in conn.execute(sql, params).fetchall()]
     result = []
     photos = product_index()
-    query = (q or "").strip().lower().lstrip("#")
-    for order in reversed(orders):  # newest first
-        if status and order["status"] != status:
-            continue
-        if payment and (order["status"] != "completed" or order["payment"]["status"] != payment):
-            continue
-        if not _in_range(order["created_at"], start, end):
-            continue
+    for order in orders:  # newest first
         if query:
             customer = order.get("customer") or {}
             haystack = " ".join([str(order["number"]), customer.get("name", ""),
@@ -545,12 +574,12 @@ def summary(start=None, end=None):
     net sales = sales made in the period - returns made in the period.
     Unpaid figures are what is still owed today on orders from the period."""
     start, end = _parse_time(start), _parse_time(end)
-    with _lock:
-        all_orders = _load_orders()["orders"]
-    orders = [view(o) for o in all_orders if _in_range(o["created_at"], start, end)]
+    everything = all_orders()
+    index = product_index()
+    orders = [view(o, index) for o in everything if _in_range(o["created_at"], start, end)]
     completed = [o for o in orders if o["status"] == "completed"]
     unpaid = [o for o in completed if o["amount_due"] > 0]
-    returns_in_range = [r for o in all_orders for r in o.get("returns", [])
+    returns_in_range = [r for o in everything for r in o.get("returns", [])
                         if _in_range(r["created_at"], start, end)]
     gross = money(sum(o["total"] for o in completed))
     returned = money(sum(r["refund_amount"] for r in returns_in_range))
@@ -571,15 +600,17 @@ def summary(start=None, end=None):
 # ---------------------------------------------------------------- shop details
 
 def get_shop():
-    with _lock:
-        stored = json.loads(SHOP_FILE.read_text()) if SHOP_FILE.exists() else {}
-    return {**DEFAULT_SHOP, **stored}
+    with db.read() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'shop'").fetchone()
+    return {**DEFAULT_SHOP, **(row["value"] if row else {})}
 
 
 def update_shop(fields):
-    with _lock:
-        shop = {**get_shop(), **{k: (v or "").strip() for k, v in fields.items()}}
+    with db.connect() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'shop' FOR UPDATE").fetchone()
+        shop = {**DEFAULT_SHOP, **(row["value"] if row else {}), **{k: (v or "").strip() for k, v in fields.items()}}
         if not shop["name"]:
             raise BadRequest("Shop name is required")
-        _save_json(SHOP_FILE, shop)
-        return shop
+        conn.execute("INSERT INTO settings (key, value) VALUES ('shop', %s) "
+                     "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", (Jsonb(shop),))
+    return shop

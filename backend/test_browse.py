@@ -23,17 +23,11 @@ import auth  # noqa: E402
 import inventory  # noqa: E402
 import orders  # noqa: E402
 
-tmp = Path(tempfile.mkdtemp())
-inventory.DB_FILE = tmp / "products.json"
-inventory.PRODUCTS_DIR = tmp / "PRODUCTS"
-inventory.PRODUCTS_DIR.mkdir()
-orders.ORDERS_FILE = tmp / "orders.json"
-orders.SHOP_FILE = tmp / "shop.json"
-auth.DATA_FILE = tmp / "auth.json"
-inventory._state.update(products=None, mtime=None)
+import testsupport  # noqa: E402
+tmp = testsupport.use_temp_storage()
 
 # 50 products: TOY1..TOY50; price = 10 * n; Cars for even n; stock n % 5 (0 = sold out)
-inventory._save([{
+inventory.import_products([{
     "id": f"t{n}", "name": f"TOY{n}", "description": "", "category": "Cars" if n % 2 == 0 else "",
     "quantity": n % 5, "price": 10 * n, "folder": f"t{n}", "model": "stub", "images": [],
     "created_at": f"2026-11-{n % 28 + 1:02d}T00:00:00+00:00", "updated_at": inventory.now(),
@@ -105,9 +99,9 @@ def image(n, file=True):
             "created_at": inventory.now(), "embedding": [0.0]}
 
 
-db = json.loads(inventory.DB_FILE.read_text())
+db = inventory.export_products()
 db[0]["images"] = [image(1), image(2), image(3), image(4, file=False)]
-inventory.DB_FILE.write_text(json.dumps(db))
+inventory.import_products(db, replace=True)
 before = owner.get("/products/t1").json()
 check(before["thumbnail_url"].endswith("/img1.jpg"), "main photo = first photo")
 r = owner.post("/products/t1/images/img3/main")

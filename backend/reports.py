@@ -10,7 +10,7 @@ stock give their purchase price back, returns not restocked (damaged) don't.
 """
 from datetime import timedelta
 
-from orders import _load_orders, _lock, _parse_time, item_cost, money, view
+from orders import _parse_time, all_orders, item_cost, money, view
 from inventory import product_index
 
 MAX_DAYS = 400
@@ -62,8 +62,7 @@ def customer_key(customer):
 
 
 def _all_orders():
-    with _lock:
-        return _load_orders()["orders"]
+    return all_orders()
 
 
 # ---------------------------------------------------------------- sales report

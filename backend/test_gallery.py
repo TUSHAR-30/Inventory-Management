@@ -18,26 +18,12 @@ import gallery  # noqa: E402
 import inventory  # noqa: E402
 import orders  # noqa: E402
 
-tmp = Path(tempfile.mkdtemp())
-inventory.DB_FILE = tmp / "products.json"
-inventory.PRODUCTS_DIR = tmp / "PRODUCTS"
-inventory.PRODUCTS_DIR.mkdir()
-orders.ORDERS_FILE = tmp / "orders.json"
-orders.SHOP_FILE = tmp / "shop.json"
-auth.DATA_FILE = tmp / "auth.json"
-gallery.GALLERY_FILE = tmp / "gallery.json"
-gallery.GALLERY_DIR = tmp / "GALLERY"
-gallery.GALLERY_DIR.mkdir()
-inventory._state.update(products=None, mtime=None)
-inventory._save([])
+import testsupport  # noqa: E402
+tmp = testsupport.use_temp_storage()
+inventory.import_products([])
 
 from fastapi.testclient import TestClient  # noqa: E402
 import main  # noqa: E402
-
-from fastapi.staticfiles import StaticFiles  # noqa: E402
-for route in main.app.routes:  # serve the temporary folder, not the real one
-    if getattr(route, "name", "") == "gallery-media":
-        route.app = StaticFiles(directory=gallery.GALLERY_DIR)
 
 
 def check(condition, label):
@@ -83,9 +69,9 @@ check(added.status_code == 201 and len(added.json()) == 3, "owner uploads 3 phot
 wide, upright, clear = added.json()
 check((wide["width"], wide["height"]) == (2000, 1500), "big photo stored at 2000 px")
 check((upright["width"], upright["height"]) == (1500, 2000), "phone rotation applied (upright photo stays upright)")
-small = Image.open(gallery.GALLERY_DIR / f"{wide['id']}-small.jpg")
+small = Image.open((tmp / "GALLERY") / f"{wide['id']}-small.jpg")
 check(max(small.size) == 720, "small copy for the photo wall is 720 px")
-pixel = Image.open(gallery.GALLERY_DIR / f"{clear['id']}.jpg").getpixel((5, 5))
+pixel = Image.open((tmp / "GALLERY") / f"{clear['id']}.jpg").getpixel((5, 5))
 check(min(pixel) > 240, "transparent PNG gets a white background")
 served = visitor.get(wide["url"])
 check(served.status_code == 200 and served.headers["content-type"] == "image/jpeg", "photos are served to customers")
@@ -103,8 +89,8 @@ check(owner.put("/gallery/order", json={"ids": [wide["id"]]}).status_code == 400
 check([p["id"] for p in visitor.get("/public/gallery").json()] == [clear["id"], wide["id"], upright["id"]],
       "customers see the new order")
 r = owner.delete(f"/gallery/{clear['id']}")
-check(r.status_code == 200 and len(r.json()) == 2 and not (gallery.GALLERY_DIR / f"{clear['id']}.jpg").exists()
-      and not (gallery.GALLERY_DIR / f"{clear['id']}-small.jpg").exists(), "delete removes the photo and its files")
+check(r.status_code == 200 and len(r.json()) == 2 and not ((tmp / "GALLERY") / f"{clear['id']}.jpg").exists()
+      and not ((tmp / "GALLERY") / f"{clear['id']}-small.jpg").exists(), "delete removes the photo and its files")
 check(owner.delete("/gallery/nope").status_code == 404, "unknown photo -> 404")
 
 # --- limit

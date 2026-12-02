@@ -12,8 +12,10 @@ from pydantic import BaseModel, Field
 
 import auth
 import browse
+import db
 import gallery
 import inventory
+import media
 import multi_scan
 import orders
 import reports
@@ -34,8 +36,6 @@ app = FastAPI(
     docs_url=None, redoc_url=None, openapi_url=None,
 )
 
-app.mount(inventory.MEDIA_URL, StaticFiles(directory=inventory.PRODUCTS_DIR), name="media")
-app.mount(gallery.GALLERY_URL, StaticFiles(directory=gallery.GALLERY_DIR), name="gallery-media")  # shop photos: public
 
 
 def _openapi_with_file_pickers():
@@ -75,10 +75,10 @@ def inventory_error_handler(_: Request, error: inventory.InventoryError):
     return JSONResponse(status_code=error.status_code, content=content)
 
 
-# Load AI model once, then upgrade old products.json format if necessary.
+# Connect to the database now, so a wrong DATABASE_URL shows up at start, not on
+# the first sale. Then load the AI model once.
+db.pool()
 ai = ToyAIEngine()
-inventory.migrate_if_needed(ai.embed_bytes, ai.model_id)
-inventory.migrate_public_flags()
 
 
 # ---------------------------------------------------------------- schemas
@@ -210,7 +210,7 @@ def _run_reindex():
 @app.post("/admin/reindex", status_code=202)
 def start_reindex():
     """Re-embed every stored image with the current model and import any new
-    folders placed under public/PRODUCTS/ (folder name = product name).
+    folders placed in photo storage under PRODUCTS/ (folder name = product name).
     Runs in the background; poll GET /admin/reindex for progress."""
     with _reindex_guard:
         if _reindex_job["state"] == "running":
@@ -224,6 +224,33 @@ def start_reindex():
 @app.get("/admin/reindex")
 def reindex_status():
     return dict(_reindex_job)
+
+
+# ---------------------------------------------------------------- photos
+
+@app.get(inventory.MEDIA_URL + "/{folder}/{file_name}")
+@auth.public  # product photos (as before, any photo URL opens without a login)
+def product_photo(folder: str, file_name: str):
+    key = inventory.photo_key(folder, file_name)
+    try:
+        data = media.get(key)
+    except media.Missing:
+        raise HTTPException(404, "Photo not found")
+    # File names never change content (an edited photo gets a new name).
+    return Response(data, media_type=media.content_type(key),
+                    headers={"Cache-Control": "public, max-age=604800, immutable"})
+
+
+@app.get(gallery.GALLERY_URL + "/{file_name}")
+@auth.public  # shop photos for customers
+def gallery_file(file_name: str):
+    key = gallery.file_key(file_name)
+    try:
+        data = media.get(key)
+    except media.Missing:
+        raise HTTPException(404, "Photo not found")
+    return Response(data, media_type=media.content_type(key),
+                    headers={"Cache-Control": "public, max-age=604800, immutable"})
 
 
 # ---------------------------------------------------------------- products

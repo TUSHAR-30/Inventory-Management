@@ -16,8 +16,6 @@ def reembed():
     from ai_engine import ToyAIEngine
 
     ai = ToyAIEngine()
-    inventory.migrate_if_needed(ai.embed_bytes, ai.model_id)
-    print("Backup written:", inventory.backup_db())
 
     start = time.time()
     summary = inventory.reindex(ai.embed_bytes, ai.model_id)
@@ -26,7 +24,7 @@ def reembed():
 
 
 def evaluate():
-    products = inventory._load()
+    products = inventory.export_products()
     vectors, owners = [], []
     for idx, product in enumerate(products):
         for image in product.get("images", []):

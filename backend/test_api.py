@@ -1,18 +1,22 @@
-"""End-to-end API check against the real inventory. Creates and then deletes a
-temporary product.   Run:  python test_api.py"""
+"""End-to-end API check with the real AI model, on a throwaway database schema
+and a temporary photo folder (your inventory is never touched). Sample photos
+come from backend/public/PRODUCTS.   Run:  python test_api.py"""
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-import inventory
 import main
+import media
+import testsupport
+
+tmp = testsupport.use_temp_storage()
+CATALOG = media.LOCAL_ROOT / "PRODUCTS"
 
 c = TestClient(main.app)
 
 # Owner login with a throwaway password file (the real one is never touched).
 import auth  # noqa: E402
 import tempfile as _tempfile  # noqa: E402
-auth.DATA_FILE = Path(_tempfile.mkdtemp()) / "auth.json"
 auth.from_shop_network = lambda request: True  # TestClient isn't on a real network
 assert c.post("/auth/setup", json={"password": "test-password-123"}).status_code == 200
 
@@ -30,7 +34,7 @@ def upload(path):
 health = c.get("/health").json()
 check(health["products_needing_reindex"] == 0, f"health {health}")
 
-source = sorted((inventory.PRODUCTS_DIR / "PRODUCT7").iterdir())
+source = sorted((CATALOG / "PRODUCT7").iterdir())
 photos = [p for p in source if p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}][:3]
 
 # Create
@@ -85,7 +89,7 @@ last = c.get(f"/products/{pid}/images").json()[0]
 check(c.delete(f"/products/{pid}/images/{last['id']}").status_code == 400, "delete last image -> 400")
 
 # Delete product
-folder = inventory.PRODUCTS_DIR / pid
+folder = (tmp / "PRODUCTS") / pid
 check(folder.exists(), "product folder exists")
 check(c.delete(f"/products/{pid}").status_code == 200, "delete product")
 check(not folder.exists() and c.get(f"/products/{pid}").status_code == 404, "product + folder gone")

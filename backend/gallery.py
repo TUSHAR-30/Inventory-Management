@@ -3,44 +3,44 @@
 Each upload is stored twice, both as JPEG with the phone's rotation applied:
   <id>.jpg        up to 2000 px, for the full-screen viewer
   <id>-small.jpg  up to 720 px, for the photo wall (fast on mobile data)
-The list (order, captions, sizes) is data/gallery.json; the first photo is the cover.
+Files live in the photo storage under GALLERY/ (media.py); the list (order,
+captions, sizes) is the "gallery_photos" table; the first photo is the cover.
 """
 import io
-import json
-import threading
 import uuid
-from pathlib import Path
 
 from PIL import Image, ImageOps
 
+import db
 import inventory
+import media
 
-BASE_DIR = Path(__file__).resolve().parent
-GALLERY_FILE = BASE_DIR / "data" / "gallery.json"
-GALLERY_DIR = BASE_DIR / "public" / "GALLERY"
+GALLERY_PREFIX = "GALLERY"
 GALLERY_URL = "/gallery-media"
-GALLERY_DIR.mkdir(parents=True, exist_ok=True)
+GALLERY_LOCK = 7_310_003  # advisory lock id: one gallery change at a time
 
 MAX_PHOTOS = 60
 FULL_SIDE = 2000
 SMALL_SIDE = 720
 MAX_CAPTION = 120
 
-_lock = threading.Lock()
-
-
-def _load():
+def file_key(name):
+    """Storage key of a gallery file such as "<id>.jpg" or "<id>-small.jpg"."""
     try:
-        return json.loads(GALLERY_FILE.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return []
+        return media.clean_key(f"{GALLERY_PREFIX}/{name}")
+    except ValueError:
+        raise inventory.NotFound("Photo not found")
 
 
-def _save(photos):
-    GALLERY_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = GALLERY_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(photos, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(GALLERY_FILE)
+def _load(conn):
+    return conn.execute("SELECT id, caption, width, height FROM gallery_photos "
+                        "ORDER BY position, created_at, id").fetchall()
+
+
+def _locked(conn):
+    """Lock the gallery for this transaction, then return its photos."""
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (GALLERY_LOCK,))
+    return _load(conn)
 
 
 def view(photo):
@@ -55,13 +55,13 @@ def view(photo):
 
 
 def list_photos():
-    with _lock:
-        return [view(p) for p in _load()]
+    with db.read() as conn:
+        return [view(p) for p in _load(conn)]
 
 
 def count():
-    with _lock:
-        return len(_load())
+    with db.read() as conn:
+        return conn.execute("SELECT count(*) AS n FROM gallery_photos").fetchone()["n"]
 
 
 def _jpeg(image, side):
@@ -90,24 +90,46 @@ def _prepare(data):
 def add_photos(uploads):
     """uploads: [(bytes, ext)] -> the new photos, added at the end."""
     images = [_prepare(data) for data, _ in uploads]  # check them all before saving any
-    with _lock:
-        photos = _load()
-        if len(photos) + len(images) > MAX_PHOTOS:
-            raise inventory.BadRequest(f"The gallery holds up to {MAX_PHOTOS} photos "
-                                       f"({MAX_PHOTOS - len(photos)} more can be added)")
-        added = []
+    with db.read() as conn:
+        _check_room(count_now=len(_load(conn)), adding=len(images))  # early, before uploading
+    added, keys = [], []
+    try:
         for image in images:
             photo_id = uuid.uuid4().hex
-            (GALLERY_DIR / f"{photo_id}.jpg").write_bytes(_jpeg(image, FULL_SIDE))
-            (GALLERY_DIR / f"{photo_id}-small.jpg").write_bytes(_jpeg(image, SMALL_SIDE))
+            for name, side in ((f"{photo_id}.jpg", FULL_SIDE), (f"{photo_id}-small.jpg", SMALL_SIDE)):
+                media.put(file_key(name), _jpeg(image, side))
+                keys.append(file_key(name))
             full = image.copy()
             full.thumbnail((FULL_SIDE, FULL_SIDE))
-            photo = {"id": photo_id, "caption": "", "width": full.width, "height": full.height,
-                     "created_at": inventory.now()}
-            photos.append(photo)
-            added.append(photo)
-        _save(photos)
-        return [view(p) for p in added]
+            added.append({"id": photo_id, "caption": "", "width": full.width, "height": full.height,
+                          "created_at": inventory.now()})
+        with db.connect() as conn:
+            photos = _locked(conn)
+            _check_room(len(photos), len(added))
+            start = conn.execute("SELECT COALESCE(max(position) + 1, 0) AS n FROM gallery_photos").fetchone()["n"]
+            with conn.cursor() as cur:
+                cur.executemany("INSERT INTO gallery_photos (id, position, caption, width, height, created_at) "
+                                "VALUES (%s, %s, %s, %s, %s, %s)",
+                                [(p["id"], start + n, p["caption"], p["width"], p["height"], p["created_at"])
+                                 for n, p in enumerate(added)])
+    except Exception:
+        _delete_files(keys)
+        raise
+    return [view(p) for p in added]
+
+
+def _check_room(count_now, adding):
+    if count_now + adding > MAX_PHOTOS:
+        raise inventory.BadRequest(f"The gallery holds up to {MAX_PHOTOS} photos "
+                                   f"({MAX_PHOTOS - count_now} more can be added)")
+
+
+def _delete_files(keys):
+    for key in keys:
+        try:
+            media.delete(key)
+        except Exception:
+            pass  # an orphan file is harmless
 
 
 def _find(photos, photo_id):
@@ -119,30 +141,39 @@ def _find(photos, photo_id):
 
 def set_caption(photo_id, caption):
     caption = " ".join((caption or "").split())[:MAX_CAPTION]
-    with _lock:
-        photos = _load()
-        photos[_find(photos, photo_id)]["caption"] = caption
-        _save(photos)
-        return [view(p) for p in photos]
+    with db.connect() as conn:
+        _find(_locked(conn), photo_id)
+        conn.execute("UPDATE gallery_photos SET caption = %s WHERE id = %s", (caption, photo_id))
+        return [view(p) for p in _load(conn)]
 
 
 def reorder(ids):
     """ids: every photo id, in the new order (first = cover)."""
-    with _lock:
-        photos = _load()
-        by_id = {p["id"]: p for p in photos}
+    with db.connect() as conn:
+        by_id = {p["id"]: p for p in _locked(conn)}
         if sorted(ids) != sorted(by_id):
             raise inventory.BadRequest("The photo list changed; reload and try again")
-        photos = [by_id[i] for i in ids]
-        _save(photos)
-        return [view(p) for p in photos]
+        with conn.cursor() as cur:
+            cur.executemany("UPDATE gallery_photos SET position = %s WHERE id = %s",
+                            [(n, photo_id) for n, photo_id in enumerate(ids)])
+        return [view(by_id[i]) for i in ids]
 
 
 def delete(photo_id):
-    with _lock:
-        photos = _load()
-        photo = photos.pop(_find(photos, photo_id))
-        _save(photos)
-        for name in (f"{photo['id']}.jpg", f"{photo['id']}-small.jpg"):
-            (GALLERY_DIR / name).unlink(missing_ok=True)
-        return [view(p) for p in photos]
+    with db.connect() as conn:
+        photos = _locked(conn)
+        photos.pop(_find(photos, photo_id))
+        conn.execute("DELETE FROM gallery_photos WHERE id = %s", (photo_id,))
+    _delete_files([file_key(f"{photo_id}.jpg"), file_key(f"{photo_id}-small.jpg")])
+    return [view(p) for p in photos]
+
+
+def import_photos(photos):
+    """Insert gallery rows in the old gallery.json shape (files already in storage)."""
+    with db.connect() as conn:
+        with conn.cursor() as cur:
+            cur.executemany("INSERT INTO gallery_photos (id, position, caption, width, height, created_at) "
+                            "VALUES (%s, %s, %s, %s, %s, %s)",
+                            [(p["id"], n, p.get("caption") or "", p["width"], p["height"],
+                              p.get("created_at") or inventory.now()) for n, p in enumerate(photos)])
+    return len(photos)

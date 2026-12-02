@@ -23,22 +23,14 @@ stub.ToyAIEngine = _FakeEngine
 sys.modules["ai_engine"] = stub
 
 import auth  # noqa: E402
+import db  # noqa: E402
 import inventory  # noqa: E402
 import orders  # noqa: E402
 
-tmp = Path(tempfile.mkdtemp())
-inventory.DB_FILE = tmp / "products.json"
-inventory.PRODUCTS_DIR = tmp / "PRODUCTS"
-inventory.PRODUCTS_DIR.mkdir()
-orders.ORDERS_FILE = tmp / "orders.json"
-orders.SHOP_FILE = tmp / "shop.json"
+import testsupport  # noqa: E402
+tmp = testsupport.use_temp_storage()
 import gallery  # noqa: E402
-gallery.GALLERY_FILE = tmp / "gallery.json"
-gallery.GALLERY_DIR = tmp / "GALLERY"
-gallery.GALLERY_DIR.mkdir()
-auth.DATA_FILE = tmp / "auth.json"
-inventory._state.update(products=None, mtime=None)
-inventory._save([{"id": "car", "name": "Car", "description": "red", "category": "Cars", "quantity": 7,
+inventory.import_products([{"id": "car", "name": "Car", "description": "red", "category": "Cars", "quantity": 7,
                   "price": 399, "folder": "Car", "model": "stub", "images": [],
                   "created_at": inventory.now(), "updated_at": inventory.now()},
                  {"id": "doll", "name": "Doll", "description": "", "category": "", "quantity": 1,
@@ -52,6 +44,7 @@ PUBLIC = {  # the complete list of what customers may call
     ("GET", "/auth/status"), ("POST", "/auth/setup"), ("POST", "/auth/login"), ("POST", "/auth/logout"),
     ("GET", "/public/shop"), ("GET", "/public/categories"), ("GET", "/public/products"),
     ("GET", "/public/products/page"), ("GET", "/public/products/{product_id}"), ("POST", "/public/search-by-boxes"), ("GET", "/public/gallery"),
+    ("GET", "/media/{folder}/{file_name}"), ("GET", "/gallery-media/{file_name}"),  # photos (were static folders)
     ("GET", "/{path:path}"), ("GET", "/"),
 }
 
@@ -160,7 +153,9 @@ check(owner.post("/auth/setup", json={"password": "shop-pass-123"}).status_code 
 check(owner.get("/orders").status_code == 200 and owner.get("/products").json()[0]["quantity"] == 7,
       "owner sees orders and exact stock")
 cookie = owner.cookies.get(auth.COOKIE)
-check(bool(cookie) and "shop-pass-123" not in auth.DATA_FILE.read_text(), "session cookie set; password not stored")
+with db.read() as conn:  # noqa: E402
+    stored = str([r["value"] for r in conn.execute("SELECT value FROM settings").fetchall()])
+check(bool(cookie) and "shop-pass-123" not in stored, "session cookie set; password not stored")
 check(owner.post("/auth/setup", json={"password": "another-pass-1"}).status_code == 409, "setup works only once")
 
 # --- 5. login, wrong passwords, lockout

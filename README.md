@@ -4,7 +4,7 @@ Shop inventory with image recognition: photograph a product and the app tells
 you which inventory item it is (CLIP ViT-L-14 embeddings + nearest-neighbour search).
 
 ```
-backend/    FastAPI API, AI engine, data (products.json) and product photos
+backend/    FastAPI API and AI engine; data in Postgres (Supabase), photos in S3 storage
 frontend/   React + Vite web app (mobile-first)
 ```
 
@@ -18,6 +18,24 @@ python -m venv venv
 venv\Scripts\python -m pip install -r requirements.txt
 ```
 
+Settings go in `backend/.env` (git-ignored; never share it):
+
+```
+DATABASE_URL=postgresql://...      # Supabase: Connect -> Direct -> Session pooler (port 5432)
+S3_ENDPOINT=https://<project>.supabase.co/storage/v1/s3
+S3_REGION=ap-south-1
+S3_ACCESS_KEY_ID=...               # Supabase: Project Settings -> Storage -> S3 Access Keys
+S3_SECRET_ACCESS_KEY=...
+S3_BUCKET=toystock                 # a PRIVATE bucket; without S3_BUCKET photos stay in backend/public
+```
+
+The database needs the `vector` extension (Supabase: Database -> Extensions).
+The app's tables live in their own `toystock` schema and are created on start.
+Check the settings with `venv\Scripts\python check_setup.py`.
+
+**The app needs internet**: every scan and sale reads and writes the online
+database. If the shop's internet is down, billing stops until it's back.
+
 Run:
 
 ```
@@ -30,16 +48,32 @@ API docs: http://localhost:8000/docs
 Maintenance:
 
 ```
-venv\Scripts\python test_api.py         # end-to-end API test
-venv\Scripts\python test_orders.py      # order tests (fast, uses a temporary copy of the data)
+venv\Scripts\python check_setup.py      # are the database and photo storage reachable?
+venv\Scripts\python backup_db.py --keep 30   # copy the database to data/backups/ (run daily)
+venv\Scripts\python test_api.py         # end-to-end API test (real AI model)
+venv\Scripts\python test_orders.py      # order tests (fast)
 venv\Scripts\python test_auth.py        # who may call what: owner login + customer site (fast)
 venv\Scripts\python test_browse.py      # paged Inventory / catalogue lists (fast)
 venv\Scripts\python test_reports.py     # purchase prices, profit, reports, customers (fast)
 venv\Scripts\python test_images.py      # rotate / crop / main photo (fast)
 venv\Scripts\python test_multi.py       # multi-item scan rules (fast, stand-in AI)
 venv\Scripts\python reindex.py --eval   # recognition accuracy report
-venv\Scripts\python reindex.py          # backup + rebuild all embeddings
+venv\Scripts\python reindex.py          # rebuild all embeddings (back up first)
 ```
+
+The tests never touch your data: each run makes its own empty schema in the
+database (deleted at the end) and a temporary photo folder. They need
+`DATABASE_URL` (or a separate `TEST_DATABASE_URL`) in `.env`.
+
+**Backups.** `backup_db.py` saves the database (not the photos, which stay in
+storage) as JSON files in `backend/data/backups/<date-time>/`. To restore one
+(this replaces everything in the database):
+`venv\Scripts\python migrate_to_db.py --apply --replace --from data/backups/<date-time>`.
+
+**Moving from the old JSON files** (one time): stop the backend, then
+`venv\Scripts\python migrate_to_db.py` (dry run), then `... --apply`. It copies
+`backend/data/*.json` and `backend/public/PRODUCTS|GALLERY` into the database and
+storage and never changes the old files.
 
 ## Frontend
 
@@ -91,8 +125,8 @@ default. Customer endpoints live under `/public/...` and never include exact
 stock. After 5 wrong passwords a visitor waits 5 minutes. Customer photo
 searches are limited to 20 toys (marked boxes) an hour per visitor, one search at a time.
 
-**Forgot the password?** On the shop PC delete `backend/data/auth.json`, then
-open the app from the shop Wi-Fi and choose a new one.
+**Forgot the password?** On the shop PC run `venv\Scripts\python reset_password.py` in
+`backend`, then open the app from the shop Wi-Fi and choose a new one.
 
 ## Multi-item scan (several products in one photo)
 

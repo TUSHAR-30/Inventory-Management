@@ -3,24 +3,29 @@
 - Customers never log in. They may use only endpoints marked with @public.
 - Everything else is OWNER-ONLY by default: a new endpoint is protected
   unless it is deliberately marked public.
-- The owner logs in with a password (stored only as a salted scrypt hash in
-  data/auth.json). A login creates a random session token kept in an HttpOnly
-  cookie (page scripts can't read it) for 30 days. Sessions are stored
-  server-side (as hashes), so logging out or changing the password ends them.
+- The owner logs in with a password (stored only as a salted scrypt hash, in
+  the database "settings" table). A login creates a random session token kept
+  in an HttpOnly cookie (page scripts can't read it) for 30 days. Sessions are
+  stored server-side (as hashes, "sessions" table), so logging out or changing
+  the password ends them.
 - Wrong passwords are rate limited per visitor and overall.
 """
 import hashlib
 import hmac
 import ipaddress
-import json
 import secrets
 import threading
 import time
-from pathlib import Path
+from datetime import datetime, timezone
 
 from fastapi import HTTPException, Request, Response
+from psycopg.types.json import Jsonb
 
-DATA_FILE = Path(__file__).resolve().parent / "data" / "auth.json"
+import db
+
+PASSWORD_KEY = "owner_password"   # settings row holding the password hash
+SETUP_LOCK = 7_310_002            # advisory lock id: only one first-time setup
+SESSION_CACHE_SECONDS = 30        # a checked login is trusted this long without asking the database
 COOKIE = "toystock_session"
 SESSION_DAYS = 30
 MIN_PASSWORD = 8
@@ -36,6 +41,7 @@ _lock = threading.Lock()
 _failures = {}      # client -> [count, first_failure_time, locked_until]
 _global = []        # times of recent failures (any client)
 _global_locked_until = 0.0
+_session_cache = {}  # digest -> time it was last confirmed valid
 
 
 class LoginRequired(HTTPException):
@@ -64,10 +70,17 @@ def is_owner(request: Request):
     token = request.cookies.get(COOKIE)
     if not token:
         return False
-    with _lock:
-        data = _read()
-        session = data["sessions"].get(_digest(token))
-        return bool(session and session["expires"] > time.time())
+    digest = _digest(token)
+    if time.monotonic() - _session_cache.get(digest, -1e9) < SESSION_CACHE_SECONDS:
+        return True
+    with db.read() as conn:
+        valid = conn.execute("SELECT 1 FROM sessions WHERE digest = %s AND expires_at > now()",
+                             (digest,)).fetchone() is not None
+    if valid:
+        _session_cache[digest] = time.monotonic()
+    else:
+        _session_cache.pop(digest, None)
+    return valid
 
 
 def client_id(request: Request):
@@ -80,23 +93,19 @@ def client_id(request: Request):
 
 # ---------------------------------------------------------------- storage
 
-def _read():
-    try:
-        data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
-        data = {}
-    data.setdefault("password", None)
-    data.setdefault("sessions", {})
-    return data
+def _stored_password(conn, lock=False):
+    row = conn.execute("SELECT value FROM settings WHERE key = %s" + (" FOR UPDATE" if lock else ""),
+                       (PASSWORD_KEY,)).fetchone()
+    return row["value"] if row else None
 
 
-def _write(data):
-    now = time.time()
-    data["sessions"] = {k: v for k, v in data["sessions"].items() if v["expires"] > now}
-    DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
-    temp = DATA_FILE.with_suffix(".json.tmp")
-    temp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-    temp.replace(DATA_FILE)
+def _save_password(conn, hashed):
+    conn.execute("INSERT INTO settings (key, value) VALUES (%s, %s) "
+                 "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", (PASSWORD_KEY, Jsonb(hashed)))
+
+
+def _forget_sessions():
+    _session_cache.clear()
 
 
 def _digest(token):
@@ -125,21 +134,23 @@ def _check_new_password(password):
 
 # ---------------------------------------------------------------- sessions
 
-def _start_session(response: Response, request: Request, data):
+def _start_session(conn, response: Response, request: Request):
     token = secrets.token_urlsafe(32)
-    data["sessions"][_digest(token)] = {
-        "created": time.time(),
-        "expires": time.time() + SESSION_DAYS * 86400,
-        "device": request.headers.get("user-agent", "")[:120],
-    }
+    created = time.time()
+    expires = created + SESSION_DAYS * 86400
+    conn.execute("DELETE FROM sessions WHERE expires_at <= now()")  # tidy up old logins
+    conn.execute("INSERT INTO sessions (digest, data, expires_at) VALUES (%s, %s, %s)",
+                 (_digest(token), Jsonb({"created": created, "expires": expires,
+                                         "device": request.headers.get("user-agent", "")[:120]}),
+                  datetime.fromtimestamp(expires, timezone.utc)))
     secure = (request.headers.get("x-forwarded-proto") or request.url.scheme) == "https"
     response.set_cookie(COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True,
                         samesite="lax", secure=secure, path="/")
 
 
 def status(request: Request):
-    with _lock:
-        setup_needed = _read()["password"] is None
+    with db.read() as conn:
+        setup_needed = _stored_password(conn) is None
     return {"owner": is_owner(request), "setup_needed": setup_needed}
 
 
@@ -161,28 +172,27 @@ def setup(request: Request, response: Response, password: str):
     if not from_shop_network(request):
         raise HTTPException(403, "Set the owner password from the shop's Wi-Fi first.")
     _check_new_password(password)
-    with _lock:
-        data = _read()
-        if data["password"] is not None:
+    with db.connect() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (SETUP_LOCK,))
+        if _stored_password(conn) is not None:
             raise HTTPException(409, "The owner password is already set. Log in instead.")
-        data["password"] = _hash_password(password)
-        _start_session(response, request, data)
-        _write(data)
+        _save_password(conn, _hash_password(password))
+        _start_session(conn, response, request)
 
 
 def login(request: Request, response: Response, password: str):
     client = client_id(request)
     _check_not_locked(client)
-    with _lock:
-        data = _read()
-        if data["password"] is None:
-            raise HTTPException(409, "No owner password yet. Set one first.")
-        ok = _password_ok(data["password"], password)
-        if ok:
+    with db.read() as conn:
+        stored = _stored_password(conn)
+    if stored is None:
+        raise HTTPException(409, "No owner password yet. Set one first.")
+    if _password_ok(stored, password):
+        with _lock:
             _failures.pop(client, None)
-            _start_session(response, request, data)
-            _write(data)
-            return
+        with db.connect() as conn:
+            _start_session(conn, response, request)
+        return
     _record_failure(client)
     raise HTTPException(401, "Wrong password")
 
@@ -190,10 +200,9 @@ def login(request: Request, response: Response, password: str):
 def logout(request: Request, response: Response):
     token = request.cookies.get(COOKIE)
     if token:
-        with _lock:
-            data = _read()
-            data["sessions"].pop(_digest(token), None)
-            _write(data)
+        _session_cache.pop(_digest(token), None)
+        with db.connect() as conn:
+            conn.execute("DELETE FROM sessions WHERE digest = %s", (_digest(token),))
     response.delete_cookie(COOKIE, path="/")
 
 
@@ -202,16 +211,14 @@ def change_password(request: Request, response: Response, current: str, new: str
     _check_new_password(new)
     client = client_id(request)
     _check_not_locked(client)
-    with _lock:
-        data = _read()
-        if not _password_ok(data["password"], current):
-            wrong = True
-        else:
-            wrong = False
-            data["password"] = _hash_password(new)
-            data["sessions"] = {}
-            _start_session(response, request, data)
-            _write(data)
+    with db.connect() as conn:
+        wrong = not _password_ok(_stored_password(conn, lock=True), current)
+        if not wrong:
+            _save_password(conn, _hash_password(new))
+            conn.execute("DELETE FROM sessions")
+            _start_session(conn, response, request)
+    if not wrong:
+        _forget_sessions()
     if wrong:
         _record_failure(client)
         raise HTTPException(401, "The current password is wrong")

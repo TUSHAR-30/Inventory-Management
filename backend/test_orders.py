@@ -24,13 +24,8 @@ sys.modules["ai_engine"] = stub
 import inventory  # noqa: E402
 import orders  # noqa: E402
 
-tmp = Path(tempfile.mkdtemp())
-inventory.DB_FILE = tmp / "products.json"
-inventory.PRODUCTS_DIR = tmp / "PRODUCTS"  # deleting a test product removes its folder
-inventory.PRODUCTS_DIR.mkdir()
-orders.ORDERS_FILE = tmp / "orders.json"
-orders.SHOP_FILE = tmp / "shop.json"
-inventory._state.update(products=None, mtime=None)
+import testsupport  # noqa: E402
+tmp = testsupport.use_temp_storage()
 
 
 def product(name, quantity, price):
@@ -39,7 +34,7 @@ def product(name, quantity, price):
             "created_at": inventory.now(), "updated_at": inventory.now()}
 
 
-inventory._save([product("Car", 5, 399), product("Doll", 1, 250.5), product("Ball", 0, 99)])
+inventory.import_products([product("Car", 5, 399), product("Doll", 1, 250.5), product("Ball", 0, 99)])
 
 from fastapi.testclient import TestClient  # noqa: E402
 import main  # noqa: E402
@@ -49,7 +44,6 @@ c = TestClient(main.app)
 # Owner login with a throwaway password file (the real one is never touched).
 import auth  # noqa: E402
 import tempfile as _tempfile  # noqa: E402
-auth.DATA_FILE = Path(_tempfile.mkdtemp()) / "auth.json"
 auth.from_shop_network = lambda request: True  # TestClient isn't on a real network
 assert c.post("/auth/setup", json={"password": "test-password-123"}).status_code == 200
 
@@ -193,10 +187,8 @@ check(s["items_returned"] == 7 and s["unpaid_orders"] == 0, "items returned coun
 
 # Returns count on the day they happen: pretend order #1003 was sold 2 days ago
 from datetime import datetime, timedelta, timezone  # noqa: E402
-db = orders._load_orders()
 sold_at = datetime.now(timezone.utc) - timedelta(days=2)
-next(x for x in db["orders"] if x["id"] == o3["id"])["created_at"] = sold_at.isoformat()
-orders._save_json(orders.ORDERS_FILE, db)
+testsupport.edit_order(o3["id"], lambda order: order.update(created_at=sold_at.isoformat()))
 iso = lambda d: d.isoformat()  # noqa: E731
 now_ = datetime.now(timezone.utc)
 today = c.get("/orders/summary", params={"from": iso(now_ - timedelta(hours=1)), "to": iso(now_ + timedelta(hours=1))}).json()

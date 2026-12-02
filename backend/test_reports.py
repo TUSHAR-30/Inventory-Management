@@ -25,14 +25,8 @@ import auth  # noqa: E402
 import inventory  # noqa: E402
 import orders  # noqa: E402
 
-tmp = Path(tempfile.mkdtemp())
-inventory.DB_FILE = tmp / "products.json"
-inventory.PRODUCTS_DIR = tmp / "PRODUCTS"
-inventory.PRODUCTS_DIR.mkdir()
-orders.ORDERS_FILE = tmp / "orders.json"
-orders.SHOP_FILE = tmp / "shop.json"
-auth.DATA_FILE = tmp / "auth.json"
-inventory._state.update(products=None, mtime=None)
+import testsupport  # noqa: E402
+tmp = testsupport.use_temp_storage()
 
 
 def product(pid, name, price, cost, category=""):
@@ -41,7 +35,7 @@ def product(pid, name, price, cost, category=""):
             "created_at": inventory.now(), "updated_at": inventory.now()}
 
 
-inventory._save([product("car", "Car", 1000, 600, "Vehicles"), product("doll", "Doll", 500, None),
+inventory.import_products([product("car", "Car", 1000, 600, "Vehicles"), product("doll", "Doll", 500, None),
                  product("ball", "Ball", 200, 120, "Sports")])
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -106,12 +100,7 @@ check(e["profit"] == -600, "damaged return: refund 1000 and the car is lost -> -
 owner.patch("/products/car", json={"cost": 700})
 check(owner.get(f"/orders/{a['id']}").json()["profit"] == 600, "later purchase-price change doesn't rewrite past profit")
 # an order from before purchase prices existed uses today's price, marked estimated
-db = json.loads(orders.ORDERS_FILE.read_text())
-for o in db["orders"]:
-    if o["id"] == c["id"]:
-        for item in o["items"]:
-            item.pop("unit_cost", None)
-orders.ORDERS_FILE.write_text(json.dumps(db))
+testsupport.edit_order(c["id"], lambda order: [item.pop("unit_cost", None) for item in order["items"]])
 old = owner.get(f"/orders/{c['id']}").json()
 check(old["profit"] == 300 and old["profit_estimated"] and old["items"][0]["cost_estimated"],
       "old order without recorded cost: today's purchase price, marked estimated (1000 - 700)")
