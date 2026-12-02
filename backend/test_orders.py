@@ -75,12 +75,6 @@ check(o["discount_amount"] == 144.75 and o["total"] == 1302.75, f"10% discount -
 check(o["customer"]["name"] == "Asha" and o["payment"]["paid_at"], "customer trimmed, paid_at set")
 check(stock("car") == 2 and stock("doll") == 0, "stock reduced (car 5->2, doll 1->0)")
 
-# Strict stock rule
-r = c.post("/orders", json={"items": [{"product_id": "car", "quantity": 3}, {"product_id": "ball", "quantity": 1}]})
-check(r.status_code == 409, f"insufficient stock -> 409 ({r.json().get('detail')})")
-check(len(r.json()["details"]["shortages"]) == 2, "both short items reported")
-check(stock("car") == 2, "failed order did not change stock")
-
 # Validation
 check(c.post("/orders", json={"items": []}).status_code == 422, "empty order -> 422")
 check(c.post("/orders", json={"items": [{"product_id": "car", "quantity": 0}]}).status_code == 422, "quantity 0 -> 422")
@@ -264,13 +258,13 @@ o10 = c.post("/orders", json={"items": car1, "payment": paid_cash}).json()
 r = c.post(f"/orders/{o10['id']}/exchange", json={"return_items": car1, "new_items": car1})
 check(r.status_code == 201 and stock("car") == 0, "swap last unit for the returned one (restocked first)")
 
-# E. Not enough stock for the new items: nothing changes at all
+# E. A failing exchange (unknown new product) changes nothing at all
 c.patch("/products/car", json={"quantity": 5})
 o11 = c.post("/orders", json={"items": car1, "payment": paid_cash}).json()
 ball_before, car_before = stock("ball"), stock("car")
 r = c.post(f"/orders/{o11['id']}/exchange", json={"return_items": car1,
-                                                   "new_items": [{"product_id": "ball", "quantity": 999}]})
-check(r.status_code == 409 and "shortages" in r.json().get("details", {}), "exchange with too little stock -> 409")
+                                                   "new_items": [{"product_id": "nope", "quantity": 1}]})
+check(r.status_code == 404, "exchange for an unknown product -> 404")
 check(stock("ball") == ball_before and stock("car") == car_before, "failed exchange changed no stock")
 check(c.get(f"/orders/{o11['id']}").json()["returns"] == [], "failed exchange recorded no return")
 
@@ -354,5 +348,23 @@ r = c.post(f"/orders/{o18['id']}/returns", json={"items": ball1}).json()
 check(r["returned_amount"] == 1169.1 and r["net_total"] == 0, "returning everything refunds exactly what was charged")
 r = c.post("/orders", json={"items": both, "charge_amount": 1500})
 check(r.status_code == 201 and r.json()["total"] == 1299, "order amount option is gone (extra field ignored)")
+
+# --- Selling with no stock left: allowed, stock stays at 0 (never negative)
+c.patch("/products/car", json={"quantity": 1})
+c.patch("/products/ball", json={"quantity": 0})
+r = c.post("/orders", json={"items": [{"product_id": "car", "quantity": 3}, {"product_id": "ball", "quantity": 2}],
+                            "payment": paid_cash})
+check(r.status_code == 201, f"order beyond stock is accepted ({r.status_code})")
+z = r.json()
+taken = {i["product_id"]: i["stock_taken"] for i in z["items"]}
+check(stock("car") == 0 and stock("ball") == 0, "stock stops at 0 (car 1 -> 0, ball stays 0)")
+check(taken == {"car": 1, "ball": 0}, f"order remembers what came out of stock ({taken})")
+check({i["product_id"]: i["quantity"] for i in z["items"]} == {"car": 3, "ball": 2}
+      and z["subtotal"] == sum(i["unit_price"] * i["quantity"] for i in z["items"]), "sold and charged in full")
+c.post(f"/orders/{z['id']}/cancel")
+check(stock("car") == 1 and stock("ball") == 0, "cancel puts back only what came out of stock")
+z2 = c.post("/orders", json={"items": [{"product_id": "ball", "quantity": 2}], "payment": paid_cash}).json()
+c.post(f"/orders/{z2['id']}/returns", json={"items": [{"product_id": "ball", "quantity": 1}]})
+check(stock("ball") == 1, "a returned item goes back on the shelf, so it is counted (0 -> 1)")
 
 print("ALL PASSED")

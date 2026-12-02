@@ -79,14 +79,12 @@ export default function ScanPage() {
     const already = c.quantityOf(product.id)
     const added = c.add({ id: product.id, name: product.name, price: product.price,
       quantity: product.quantity, thumbnailUrl: product.photoUrl })
+    const beyond = already + 1 > product.quantity
     setAutoAdd({
       productId: product.id,
       added,
-      message: added
-        ? `Added to order${already ? ` (${already + 1} in order)` : ''}`
-        : product.quantity <= 0
-          ? 'Out of stock: not added. Update the stock count first.'
-          : `Not added: all ${product.quantity} in stock are already in the order.`,
+      message: `Added to order${already ? ` (${already + 1} in order)` : ''}` +
+        (beyond ? (product.quantity <= 0 ? '. Stock count is 0; it stays at 0.' : `. Only ${product.quantity} in stock; stock stays at 0.`) : ''),
     })
   }
 

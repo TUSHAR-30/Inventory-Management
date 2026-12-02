@@ -75,7 +75,6 @@ export default function ExchangePage() {
   const badPrices = lines.filter((l) => !priceValid(l))
   const newCount = lines.reduce((n, l) => n + l.quantity, 0)
   const newTotal = round2(lines.reduce((sum, l) => sum + (priceValid(l) ? priceOf(l) : 0) * l.quantity, 0))
-  const overStock = lines.filter((l) => l.quantity > available(l))
 
   const difference = round2(newTotal - (creditValid ? credit : 0)) // >0 customer pays, <0 refund
 
@@ -140,7 +139,7 @@ export default function ExchangePage() {
     }
   }
 
-  const canSubmit = backCount > 0 && newCount > 0 && creditValid && overStock.length === 0 && badPrices.length === 0 && !busy
+  const canSubmit = backCount > 0 && newCount > 0 && creditValid && badPrices.length === 0 && !busy
   const setLinePrice = (productId: string, priceText: string | null) =>
     setLines((current) => current.map((l) => (l.productId === productId ? { ...l, priceText } : l)))
 
@@ -227,10 +226,12 @@ export default function ExchangePage() {
                   )}
                 </label>
                 {line.quantity > available(line) && (
-                  <div className="text-xs font-medium text-red-700 dark:text-red-400">Only {available(line)} in stock</div>
+                  <div className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                    {available(line) <= 0 ? 'Stock count is 0' : `Only ${available(line)} in stock`}: stock will stay at 0
+                  </div>
                 )}
               </div>
-              <Stepper value={line.quantity} min={0} max={available(line)} onChange={(v) => setLineQty(line.productId, v)} label={line.name} />
+              <Stepper value={line.quantity} min={0} max={10000} onChange={(v) => setLineQty(line.productId, v)} label={line.name} />
             </li>
           ))}
         </ul>
@@ -279,8 +280,7 @@ export default function ExchangePage() {
           {backCount === 0 ? 'Choose what is coming back. '
             : newCount === 0 ? 'Add what the customer takes instead. '
               : !creditValid ? `Credit must be between ${formatPrice(0)} and ${formatPrice(refundable)}. `
-                : overStock.length ? 'Reduce quantities marked in red. '
-                  : badPrices.length ? 'Enter a valid price (0 or more) for each new item. ' : ''}
+                : badPrices.length ? 'Enter a valid price (0 or more) for each new item. ' : ''}
         </p>
       )}
 

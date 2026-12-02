@@ -291,6 +291,7 @@ export interface OrderItem {
   thumbnail_url?: string | null // current product photo; null if the product was deleted
   unit_cost?: number | null // purchase price per unit at the time of sale
   cost_estimated?: boolean // sold before purchase prices were recorded: today's price used
+  stock_taken?: number | null // units that came out of stock (less than quantity: sold with no stock left)
 }
 
 export interface OrderReturn {

@@ -552,6 +552,7 @@ class OrderItemOut(BaseModel):
     thumbnail_url: Optional[str] = None  # current product photo; None if deleted
     unit_cost: Optional[float] = None  # purchase price per unit (at the time of sale)
     cost_estimated: bool = False  # True: sold before purchase prices were recorded; today's price used
+    stock_taken: Optional[int] = None  # units that came out of stock (less than quantity = sold with no stock left)
 
 
 class ReturnItemOut(BaseModel):

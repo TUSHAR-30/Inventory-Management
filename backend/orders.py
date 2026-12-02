@@ -1,8 +1,10 @@
 """Counter sales: orders (Postgres "orders" table; the whole order is kept as
 JSON) and shop details (the "settings" table).
 
-Stock rule (strict): an order can only be created if every item is in stock.
-Creating an order reduces stock immediately; cancelling puts it back.
+Stock rule: an item can be sold even when the stock count says there are none
+left (the count is often behind the shelf). Stock goes down but never below 0;
+each item remembers how many units really came out of stock ("stock_taken"),
+and cancelling puts back exactly those.
 Each sale / return / exchange / cancel is ONE database transaction that locks
 the product rows it touches, so two sales can never both take the last item,
 and a failure part-way changes nothing.
@@ -159,16 +161,7 @@ def _build_order(products, number, wanted, discount=None, customer=None, payment
     """`prices` (product_id -> unit price) overrides the stored price for this
     order only; the item then records its list price too."""
     prices = prices or {}
-    lines, shortages = [], []
-    for product_id, quantity in wanted.items():
-        product = _find(products, product_id)
-        if quantity > product["quantity"]:
-            shortages.append({"product_id": product_id, "name": product["name"],
-                              "requested": quantity, "in_stock": product["quantity"]})
-        lines.append((product, quantity))
-    if shortages:
-        names = ", ".join(f"{s['name']} (want {s['requested']}, have {s['in_stock']})" for s in shortages)
-        raise Conflict(f"Not enough stock: {names}", details={"shortages": shortages})
+    lines = [(_find(products, product_id), quantity) for product_id, quantity in wanted.items()]
 
     order_items = []
     for product, quantity in lines:
@@ -179,6 +172,9 @@ def _build_order(products, number, wanted, discount=None, customer=None, payment
             "unit_price": price,
             "quantity": quantity,
             "line_total": money(price * quantity),
+            # Units that came out of stock: less than `quantity` when the stock
+            # count was too low (stock stops at 0). Cancelling restores these.
+            "stock_taken": min(quantity, max(0, product["quantity"])),
             # Purchase price at the moment of sale, so later price changes
             # never rewrite past profits. None = not set on the product.
             "unit_cost": money(product["cost"]) if product.get("cost") is not None else None,
@@ -209,10 +205,11 @@ def _build_order(products, number, wanted, discount=None, customer=None, payment
     }
 
     moves = []
-    for product, quantity in lines:
-        product["quantity"] -= quantity
-        product["updated_at"] = now()
-        moves.append((product, -quantity))
+    for (product, _), item in zip(lines, order_items):
+        if item["stock_taken"]:
+            product["quantity"] -= item["stock_taken"]
+            product["updated_at"] = now()
+            moves.append((product, -item["stock_taken"]))
     return order, moves
 
 
@@ -487,13 +484,16 @@ def cancel_order(order_id):
         products = _lock_products(conn, [i["product_id"] for i in order["items"]])
         moves, not_restored = [], []
         for item in order["items"]:
+            taken = item.get("stock_taken", item["quantity"])  # older orders took them all
+            if not taken:
+                continue  # sold without stock: nothing to put back
             product = next((p for p in products if p["id"] == item["product_id"]), None)
             if product is None:
                 not_restored.append(item["name"])  # product was deleted since
                 continue
-            product["quantity"] += item["quantity"]
+            product["quantity"] += taken
             product["updated_at"] = now()
-            moves.append((product, item["quantity"]))
+            moves.append((product, taken))
 
         order["status"] = "cancelled"
         order["cancelled_at"] = order["updated_at"] = now()

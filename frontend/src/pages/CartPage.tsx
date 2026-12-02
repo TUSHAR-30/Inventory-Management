@@ -57,8 +57,7 @@ export default function CartPage() {
     setError('')
     try {
       const p = await api.getProduct(productId)
-      const ok = cart.add({ id: p.id, name: p.name, price: p.price, quantity: p.quantity, thumbnailUrl: p.thumbnail_url })
-      if (!ok) setError(p.quantity <= 0 ? `${p.name} is out of stock.` : `Only ${p.quantity} of ${p.name} in stock.`)
+      cart.add({ id: p.id, name: p.name, price: p.price, quantity: p.quantity, thumbnailUrl: p.thumbnail_url })
     } catch (e) {
       setError((e as Error).message)
     }
@@ -146,8 +145,8 @@ export default function CartPage() {
                   )}
                 </label>
                 {line.quantity > line.inStock && (
-                  <div className="text-xs font-medium text-red-700 dark:text-red-400">
-                    Only {line.inStock} in stock
+                  <div className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                    {line.inStock <= 0 ? 'Stock count is 0' : `Only ${line.inStock} in stock`}: stock will stay at 0
                   </div>
                 )}
               </div>
@@ -159,7 +158,6 @@ export default function CartPage() {
                   </Button>
                   <span className="w-7 text-center font-semibold tabular-nums">{line.quantity}</span>
                   <Button variant="secondary" className="!min-h-9 w-9 !px-0" aria-label={`More ${line.name}`}
-                    disabled={line.quantity >= line.inStock}
                     onClick={() => cart.setQuantity(line.productId, line.quantity + 1)}>
                     +
                   </Button>
@@ -247,12 +245,12 @@ export default function CartPage() {
 
       {error && <ErrorBox>{error}</ErrorBox>}
 
-      <Button className="min-h-12 w-full text-base" disabled={busy || overStock.length > 0 || badPrices.length > 0} onClick={complete}>
+      <Button className="min-h-12 w-full text-base" disabled={busy || badPrices.length > 0} onClick={complete}>
         {busy ? <><Spinner className="size-4" /> Saving…</> : `Complete order · ${formatPrice(total)}`}
       </Button>
       {overStock.length > 0 && (
-        <p className="text-center text-sm text-red-700 dark:text-red-400">
-          Reduce the quantities marked in red to complete the order.
+        <p className="text-center text-sm text-amber-700 dark:text-amber-400">
+          Some items are more than the stock count. You can still complete the order; their stock stays at 0.
         </p>
       )}
 

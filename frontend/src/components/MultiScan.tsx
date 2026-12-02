@@ -31,8 +31,8 @@ function rowsFrom(result: MultiScanResult): Row[] {
       : item.status === 'ambiguous' && item.matches[0] ? info(item.matches[0]) : null
     return {
       key: item.scan_id, number: i + 1, item, product, status: item.status,
-      // ticked only when sure, in front, and in stock
-      selected: item.status === 'matched' && !item.background && !!product && product.quantity > 0,
+      // ticked only when sure and in front (selling beyond the stock count is allowed)
+      selected: item.status === 'matched' && !item.background && !!product,
     }
   })
 }
@@ -154,15 +154,9 @@ export function MultiScan() {
   const short = lines.filter((l) => l.quantity + cart.quantityOf(l.product.id) > l.product.quantity)
 
   function addAll() {
-    const failed: string[] = []
     for (const { product, quantity } of lines) {
-      const ok = cart.add({ id: product.id, name: product.name, price: product.price, quantity: product.quantity,
+      cart.add({ id: product.id, name: product.name, price: product.price, quantity: product.quantity,
         thumbnailUrl: product.thumbnailUrl }, quantity)
-      if (!ok) failed.push(product.name)
-    }
-    if (failed.length) {
-      setError(`Not enough stock for ${failed.join(', ')}; the rest were added.`)
-      return
     }
     navigate('/cart')
   }
@@ -309,13 +303,13 @@ export function MultiScan() {
           <div className="fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-2xl px-4">
             <Card className="space-y-2 !p-3 shadow-lg">
               {short.length > 0 && (
-                <p className="text-xs font-medium text-red-700 dark:text-red-400">
-                  Not enough stock: {short.map((l) => `${l.product.name} (${l.product.quantity} left)`).join(', ')}
+                <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                  More than the stock count (stock stays at 0): {short.map((l) => `${l.product.name} (${Math.max(0, l.product.quantity)} in stock)`).join(', ')}
                 </p>
               )}
               <div className="grid grid-cols-[auto_1fr] gap-2">
                 <Button variant="secondary" onClick={reset}>New photo</Button>
-                <Button disabled={count === 0 || short.length > 0} onClick={addAll}>
+                <Button disabled={count === 0} onClick={addAll}>
                   {count === 0 ? 'Tick items to add' : `Add ${count} item${count === 1 ? '' : 's'} · ${formatPrice(total)}`}
                 </Button>
               </div>
@@ -344,7 +338,7 @@ function RowView({ row, onToggle, onChange }: { row: Row; onToggle: () => void; 
   return (
     <li className={`flex items-center gap-3 rounded-2xl bg-white p-2.5 ring-1 dark:bg-stone-900 ${
       row.selected ? 'ring-2 ring-brand-600' : 'ring-stone-200 dark:ring-stone-800'}`}>
-      <input type="checkbox" checked={row.selected} disabled={!p || p.quantity <= 0} onChange={onToggle}
+      <input type="checkbox" checked={row.selected} disabled={!p} onChange={onToggle}
         aria-label={`Add ${p?.name ?? 'item'} to the order`} className="size-5 shrink-0 accent-brand-700" />
       <span className={`flex size-6 shrink-0 items-center justify-center rounded-md text-xs font-bold ${
         row.number === null ? 'bg-stone-100 text-stone-500 dark:bg-stone-800' : 'bg-brand-100 text-brand-800 dark:bg-brand-800/30 dark:text-brand-500'}`}>

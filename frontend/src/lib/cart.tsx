@@ -2,8 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import type { ReactNode } from 'react'
 import { linePrice } from './cartPrice'
 
-/** One line in the counter cart. `inStock` is the stock seen when it was added;
- *  the server re-checks stock when the order is completed. */
+/** One line in the counter cart. `inStock` is the stock seen when it was added.
+ *  Selling more than the stock count is allowed (the count may be behind the
+ *  shelf): stock then just goes down to 0. */
 export interface CartLine {
   productId: string
   name: string
@@ -27,7 +28,7 @@ interface CartContextValue {
   lines: CartLine[]
   count: number
   subtotal: number
-  /** Returns false (and adds nothing) if there isn't enough stock. */
+  /** Adds to the order (even beyond the stock count). Always returns true. */
   add: (product: CartProductInfo, quantity?: number) => boolean
   setQuantity: (productId: string, quantity: number) => void
   setPrice: (productId: string, priceText: string | null) => void
@@ -68,8 +69,6 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const add = useCallback(
     (product: CartProductInfo, quantity = 1) => {
-      const current = lines.find((l) => l.productId === product.id)?.quantity ?? 0
-      if (current + quantity > product.quantity) return false
       setLines((prev) => {
         const existing = prev.find((l) => l.productId === product.id)
         if (existing) {
@@ -86,7 +85,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       })
       return true
     },
-    [lines],
+    [],
   )
 
   const setQuantity = useCallback((productId: string, quantity: number) => {

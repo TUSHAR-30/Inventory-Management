@@ -114,6 +114,11 @@ export default function OrderPage() {
                     </span>
                   )}
                 </div>
+                {item.stock_taken != null && item.stock_taken < item.quantity && (
+                  <div className="text-xs text-amber-700 dark:text-amber-400">
+                    {item.quantity - item.stock_taken} sold with the stock count at 0
+                  </div>
+                )}
               </Link>
               <span className="font-semibold tabular-nums">{formatPrice(item.line_total)}</span>
             </li>
