@@ -25,3 +25,6 @@ frontend/dist/
 .idea/
 Thumbs.db
 .DS_Store
+
+# graphify (generated knowledge graph - rebuild with `graphify update .`)
+graphify-out/
